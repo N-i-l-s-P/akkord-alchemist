@@ -11,6 +11,10 @@ npm run dev
 
 Tests: `npm test` · Build: `npm run build`
 
+## Live
+
+https://akkord-alchemist.vercel.app
+
 ## Suite
 
-Teil der NilsP-Apps (Impressum/Datenschutz/Spende/Apps im Footer). Hosting: Vercel.
+Teil der NilsP-Apps (Impressum/Datenschutz/Spende/Apps im Footer). Hosting: Vercel · Repo: [N-i-l-s-P/akkord-alchemist](https://github.com/N-i-l-s-P/akkord-alchemist).
