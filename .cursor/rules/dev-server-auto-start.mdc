@@ -1,0 +1,4 @@
+# Dev-Server
+
+- Befehl: `npm run dev -- --open`
+- Preview: http://localhost:5173

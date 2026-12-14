@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Akkord-Alchemist</title>
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@700&family=Figtree:wght@400;600&display=swap" rel="stylesheet">
+</head>
+<body>
+<main>
+<header class="brand">
+ <img class="brand-mark" src="/logo.svg" width="44" height="44" alt="">
+ <h1>Akkord-Alchemist</h1>
+ <button type="button" class="brand-help" id="introOpen">Einführung</button>
+</header>
+
+<dialog id="introModal" class="modal" aria-labelledby="introTitle">
+ <div class="modal-card">
+  <h2 id="introTitle">Kurze Einführung</h2>
+  <ol class="intro-list">
+   <li><strong>Folge</strong> — würfeln, MIDI laden oder tippen. Dann <em>Übernehmen</em>.</li>
+   <li><strong>Varianten</strong> — Klangstil, Weirdness, optional Extra-Würze. <em>Neu würfeln</em>, Ergebnis wählen. Takte sperren oder ändern.</li>
+   <li><strong>Klang &amp; Groove</strong> — Instrument, Tempo, Bewegung. Play, Stop, Loop.</li>
+   <li><strong>Export</strong> — WAV, MIDI, PDF, ABC nach Bedarf speichern.</li>
+  </ol>
+  <h3 class="intro-sub">Bridge zu Suno &amp; Mastermind</h3>
+  <ul class="intro-list plain">
+   <li><strong>Simple Brief + WAV</strong> — Brief kopieren &amp; Suno öffnen, die WAV dort hochladen. Zusammen sind Harmonie/Groove (WAV) und Textanweisung (Brief) im Simple Mode am klarsten.</li>
+   <li><strong>Songidee + Mastermind</strong> — Songidee kopieren &amp; Mastermind öffnen. Der Text ist die musikalische Ausgangslage (Genre, Tempo, Energie, Harmonie, Instrumente) zum Weiterbauen — ohne WAV.</li>
+  </ul>
+  <p class="hint">Copy-Buttons öffnen die Zielseiten in einem neuen Tab.</p>
+  <div class="row modal-actions">
+   <button type="button" class="main" id="introClose">Verstanden</button>
+  </div>
+ </div>
+</dialog>
+
+<section>
+ <h2>Akkorde</h2>
+ <p class="hint">Würfeln, MIDI oder tippen. Dann übernehmen. (Würfel max. 32, sonst max. 64 Takte.)</p>
+ <div class="row">
+  <label>Familie<select id="pool" aria-label="Familie"></select></label>
+  <label>Länge<select id="len" aria-label="Länge beim Würfeln"><option value="4">4 Takte</option><option value="8" selected>8 Takte</option><option value="16">16 Takte</option><option value="32">32 Takte</option></select></label>
+  <label><span class="lab">Eher so <span class="chip-hint">(optional)</span></span><select id="bias" aria-label="Eher so"><option value="">—</option></select></label>
+  <button class="main" id="dice">Folge würfeln</button>
+ </div>
+ <div class="row">
+  <input id="chords" class="field" aria-label="Akkordfolge" value="" placeholder="Akkorde hier …">
+  <button id="go">Übernehmen</button>
+  <button type="button" id="midiIn">MIDI laden</button>
+  <input type="file" id="midiFile" accept=".mid,.midi,audio/midi,audio/x-midi" hidden aria-hidden="true">
+ </div>
+ <div id="msg" role="status"></div>
+</section>
+
+<section>
+ <h2>Varianten</h2>
+ <p class="hint">Wirkt beim Übernehmen oder neu würfeln. Danach Ergebnis wählen.</p>
+ <div class="row">
+  <label>Klangstil<select id="style" aria-label="Klangstil">
+   <option value="pop">Pop</option>
+   <option value="jazz">Jazz</option>
+   <option value="neo">Neo-Soul</option>
+   <option value="film">Filmmusik</option>
+   <option value="folk">Folk</option>
+   <option value="blues">Blues</option>
+   <option value="rock">Rock</option>
+   <option value="ambient">Ambient</option>
+   <option value="latin">Latin</option>
+  </select></label>
+  <label>Weirdness<select id="mut" aria-label="Weirdness">
+   <option value="0">konservativ</option>
+   <option value="1">behutsam</option>
+   <option value="2" selected>ausgeglichen</option>
+   <option value="3">kühn</option>
+   <option value="4">wild</option>
+  </select></label>
+  <label><span class="lab">Extra-Würze <span class="chip-hint">(optional)</span></span><select id="tricks" aria-label="Extra-Würze"><option value="">—</option></select></label>
+ </div>
+ <div class="row">
+  <button class="main" id="remix">Neu würfeln</button>
+ </div>
+ <div class="row">
+  <label>Ergebnis<select id="variant" aria-label="Ergebnis" disabled><option value="">—</option></select></label>
+ </div>
+ <p id="info"></p>
+ <p class="hint">◇ sperren · Klick hören · Doppelklick ändern · ungültig wird verworfen</p>
+ <p id="tileMsg" role="status"></p>
+ <div id="tiles"></div>
+ <div id="previewPaper" hidden aria-hidden="true"></div>
+</section>
+
+<section>
+ <h2>Klang</h2>
+ <div class="row">
+  <label>Instrument<select id="prog"><option value="0">Piano</option><option value="4">E-Piano</option><option value="24">Gitarre</option><option value="48">Streicher</option><option value="89">Pad</option></select></label>
+  <label>Tempo<input id="bpm" type="number" min="40" max="200" value="72" style="width:80px"></label>
+ </div>
+</section>
+
+<section>
+ <h2>Groove</h2>
+ <div class="row">
+  <label>Bewegung<select id="pat"><option value="mix">wechselnd</option><option value="ruhig">ruhig</option><option value="mittel">mittel</option><option value="lebhaft">lebhaft</option></select></label>
+  <button id="regroove">Neuer Groove</button>
+ </div>
+ <div class="row player">
+  <button type="button" class="player-btn play main" id="play" aria-label="Abspielen" title="Abspielen">
+   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+  </button>
+  <button type="button" class="player-btn stop" id="stop" aria-label="Stopp" title="Stopp">
+   <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>
+  </button>
+  <button type="button" class="player-btn loop" id="loop" aria-label="Loop" title="Loop" aria-pressed="false">
+   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></svg>
+  </button>
+ </div>
+ <div id="hear" role="status"></div>
+</section>
+
+<div id="paper"></div>
+
+<section>
+ <h2>Export</h2>
+ <div class="row">
+  <label>WAV-Durchläufe<select id="loops"><option>1</option><option>2</option><option>4</option></select></label>
+  <button id="wav">WAV</button>
+  <button id="midi">MIDI</button>
+  <button id="pdf">PDF</button>
+  <button id="abcsave">ABC</button>
+ </div>
+ <div class="row">
+  <button id="briefs">Briefe neu</button>
+  <button class="main" id="copyBrief" title="Kopiert den Brief und öffnet Suno in einem neuen Tab">Brief kopieren &amp; Suno öffnen</button>
+  <button class="main" id="copyIdea" title="Kopiert die Songidee und öffnet Mastermind in einem neuen Tab">Songidee kopieren &amp; Mastermind öffnen</button>
+ </div>
+ <p class="hint">Die beiden Copy-Buttons öffnen externe Seiten in einem neuen Tab.</p>
+ <div id="xmsg" role="status"></div>
+ <details id="briefDetails">
+  <summary>Simple Brief · Suno</summary>
+  <textarea id="briefText" rows="8" spellcheck="true" aria-label="Simple Brief"></textarea>
+ </details>
+ <details id="ideaDetails">
+  <summary>Songidee · Mastermind</summary>
+  <textarea id="ideaText" rows="8" spellcheck="true" aria-label="Songidee"></textarea>
+ </details>
+ <details><summary>ABC</summary><textarea id="abc" rows="12" spellcheck="false" aria-label="ABC-Code"></textarea></details>
+</section>
+
+<section>
+ <button id="all">Alles neu würfeln</button>
+</section>
+
+<footer class="site-footer">
+ <button type="button" class="suite-chip" id="appsOpen" title="Andere NilsP-Apps">Apps</button>
+ <button type="button" id="legalOpenImpressum">Impressum</button>
+ <button type="button" id="legalOpenDatenschutz">Datenschutz</button>
+ <a class="suite-chip" id="donateLink" href="#" rel="noopener noreferrer" target="_blank" title="Freiwillig per PayPal unterstützen">Spende</a>
+</footer>
+</main>
+
+<dialog class="apps-dialog" id="appsDialog" aria-labelledby="appsDialogTitle">
+ <div class="apps-dialog-body">
+  <h2 id="appsDialogTitle">Apps</h2>
+  <div class="apps-chip-row" id="appsChipRow" role="list"></div>
+  <div class="row modal-actions">
+   <button type="button" id="appsDialogClose">Schließen</button>
+  </div>
+ </div>
+</dialog>
+
+<dialog class="legal-dialog" id="legalDialog" aria-labelledby="legalDialogTitle">
+ <div class="legal-dialog-head">
+  <h2 id="legalDialogTitle">Impressum</h2>
+  <button type="button" class="legal-dialog-close" id="legalDialogClose" aria-label="Schließen">×</button>
+ </div>
+ <div class="legal-tabs" role="tablist" aria-label="Rechtliches">
+  <button type="button" class="legal-tab" role="tab" id="legalTabImpressum" data-legal-tab="impressum" aria-selected="true">Impressum</button>
+  <button type="button" class="legal-tab" role="tab" id="legalTabDatenschutz" data-legal-tab="datenschutz" aria-selected="false">Datenschutz</button>
+ </div>
+ <div class="legal-dialog-body">
+  <pre id="legalDialogText"></pre>
+ </div>
+</dialog>
+
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
