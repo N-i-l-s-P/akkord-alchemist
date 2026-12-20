@@ -19,10 +19,11 @@
  <div class="modal-card">
   <h2 id="introTitle">Kurze Einführung</h2>
   <ol class="intro-list">
-   <li><strong>Folge</strong> — würfeln, MIDI laden oder tippen. Dann <em>Übernehmen</em>.</li>
+   <li><strong>Folge</strong> — würfeln, Skala, MIDI oder tippen. Dann <em>Varianten erzeugen</em>.</li>
    <li><strong>Varianten</strong> — Klangstil, Weirdness, optional Extra-Würze. <em>Neu würfeln</em>, Ergebnis wählen. Takte sperren oder ändern.</li>
    <li><strong>Klang &amp; Groove</strong> — Instrument, Tempo, Bewegung. Play, Stop, Loop.</li>
-   <li><strong>Export</strong> — WAV, MIDI, PDF, ABC nach Bedarf speichern.</li>
+   <li><strong>Merken</strong> — gelungene Entwürfe unter dem Notenblatt ablegen, erneut hören und später exportieren.</li>
+   <li><strong>Export</strong> — WAV, MIDI, PDF, ABC. Ohne Auswahl gilt der aktuelle Entwurf; ab zwei gemerkten Einträgen kommt ein ZIP.</li>
   </ol>
   <h3 class="intro-sub">Bridge zu Suno &amp; Mastermind</h3>
   <ul class="intro-list plain">
@@ -38,25 +39,32 @@
 
 <section>
  <h2>Akkorde</h2>
- <p class="hint">Würfeln, MIDI oder tippen. Dann übernehmen. (Würfel max. 32, sonst max. 64 Takte.)</p>
+ <p class="hint">Einstellungen → Folge füllen → Varianten erzeugen. (Würfel max. 32, sonst max. 64 Takte.)</p>
  <div class="row">
   <label>Familie<select id="pool" aria-label="Familie"></select></label>
   <label>Länge<select id="len" aria-label="Länge beim Würfeln"><option value="4">4 Takte</option><option value="8" selected>8 Takte</option><option value="16">16 Takte</option><option value="32">32 Takte</option></select></label>
   <label><span class="lab">Eher so <span class="chip-hint">(optional)</span></span><select id="bias" aria-label="Eher so"><option value="">—</option></select></label>
-  <button class="main" id="dice">Folge würfeln</button>
  </div>
- <div class="row">
-  <input id="chords" class="field" aria-label="Akkordfolge" value="" placeholder="Akkorde hier …">
-  <button id="go">Übernehmen</button>
+ <div class="row row-actions">
+  <button type="button" class="player-btn main" id="dice" aria-label="Folge würfeln" title="Folge würfeln">
+   <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="3" fill="none" stroke="currentColor" stroke-width="1.75"/><circle cx="8.2" cy="8.2" r="1.35"/><circle cx="15.8" cy="8.2" r="1.35"/><circle cx="12" cy="12" r="1.35"/><circle cx="8.2" cy="15.8" r="1.35"/><circle cx="15.8" cy="15.8" r="1.35"/></svg>
+  </button>
+  <button type="button" id="paletteOpen">Aus Skala…</button>
   <button type="button" id="midiIn">MIDI laden</button>
   <input type="file" id="midiFile" accept=".mid,.midi,audio/midi,audio/x-midi" hidden aria-hidden="true">
+ </div>
+ <div class="row row-chords">
+  <input id="chords" class="field" aria-label="Akkordfolge" value="" placeholder="Akkorde hier …">
+ </div>
+ <div class="row row-actions">
+  <button type="button" class="main" id="go">Varianten erzeugen</button>
  </div>
  <div id="msg" role="status"></div>
 </section>
 
 <section>
  <h2>Varianten</h2>
- <p class="hint">Wirkt beim Übernehmen oder neu würfeln. Danach Ergebnis wählen.</p>
+ <p class="hint">Wirkt beim Erzeugen oder neu würfeln. Danach Ergebnis wählen.</p>
  <div class="row">
   <label>Klangstil<select id="style" aria-label="Klangstil">
    <option value="pop">Pop</option>
@@ -95,7 +103,6 @@
  <h2>Klang</h2>
  <div class="row">
   <label>Instrument<select id="prog"><option value="0">Piano</option><option value="4">E-Piano</option><option value="24">Gitarre</option><option value="48">Streicher</option><option value="89">Pad</option></select></label>
-  <label>Tempo<input id="bpm" type="number" min="40" max="200" value="72" style="width:80px"></label>
  </div>
 </section>
 
@@ -103,6 +110,7 @@
  <h2>Groove</h2>
  <div class="row">
   <label>Bewegung<select id="pat"><option value="mix">wechselnd</option><option value="ruhig">ruhig</option><option value="mittel">mittel</option><option value="lebhaft">lebhaft</option></select></label>
+  <label>Tempo<input id="bpm" type="number" min="40" max="200" value="72" style="width:80px"></label>
   <button id="regroove">Neuer Groove</button>
  </div>
  <div class="row player">
@@ -120,6 +128,18 @@
 </section>
 
 <div id="paper"></div>
+<div class="row score-actions">
+ <button type="button" id="remember">Merken</button>
+</div>
+
+<section id="keeperSection">
+ <h2>Gemerkt</h2>
+ <p class="hint">Bis 10 Entwürfe. Play startet/stoppt. Haken = Exportquelle. Ohne Haken gilt der aktuelle Entwurf.</p>
+ <div id="keeperList" class="keeper-list"></div>
+ <p id="keeperMsg" class="hint" role="status"></p>
+ <div id="keeperPaper" hidden aria-hidden="true"></div>
+ <div id="pdfPaper" aria-hidden="true"></div>
+</section>
 
 <section>
  <h2>Export</h2>
@@ -130,6 +150,7 @@
   <button id="pdf">PDF</button>
   <button id="abcsave">ABC</button>
  </div>
+ <p class="hint" id="exportHint">Ohne Auswahl: aktueller Entwurf. Ab 2 Haken: ZIP (WAV/MIDI/ABC/PDF).</p>
  <div class="row">
   <button id="briefs">Briefe neu</button>
   <button class="main" id="copyBrief" title="Kopiert den Brief und öffnet Suno in einem neuen Tab">Brief kopieren &amp; Suno öffnen</button>
@@ -159,6 +180,34 @@
  <a class="suite-chip" id="donateLink" href="#" rel="noopener noreferrer" target="_blank" title="Freiwillig per PayPal unterstützen">Spende</a>
 </footer>
 </main>
+
+<dialog class="palette-dialog" id="paletteDialog" aria-labelledby="paletteDialogTitle">
+ <div class="palette-dialog-body">
+  <div class="legal-dialog-head">
+   <h2 id="paletteDialogTitle">Skalen-Palette</h2>
+   <button type="button" class="legal-dialog-close" id="paletteDialogClose" aria-label="Schließen">×</button>
+  </div>
+  <p class="hint palette-hint">Klick = vorhören · Anhängen = in die Entwurfszeile · Ins Feld = gültige Folge übernehmen</p>
+  <div class="row palette-controls">
+   <label>Basiston<select id="paletteRoot" aria-label="Basiston"></select></label>
+   <label>Skala<select id="paletteScale" aria-label="Skala"></select></label>
+   <label>Raster<select id="paletteQuality" aria-label="Raster"></select></label>
+  </div>
+  <div class="palette-grid" id="paletteGrid" role="listbox" aria-label="Akkorde der Skala"></div>
+  <div class="palette-draft-row">
+   <label class="palette-draft-label">Entwurf
+    <input id="paletteDraft" class="field" readonly aria-label="Entwurfszeile" value="" placeholder="Noch leer …">
+   </label>
+  </div>
+  <div class="row modal-actions palette-actions">
+   <button type="button" id="paletteAppend" disabled>Anhängen</button>
+   <button type="button" id="paletteDraftClear" disabled>Entwurf leeren</button>
+   <button type="button" class="main" id="paletteToField" disabled>Ins Feld</button>
+  </div>
+  <p id="paletteMsg" class="hint" role="status"></p>
+  <div id="palettePreviewPaper" class="palette-preview" hidden aria-hidden="true"></div>
+ </div>
+</dialog>
 
 <dialog class="apps-dialog" id="appsDialog" aria-labelledby="appsDialogTitle">
  <div class="apps-dialog-body">

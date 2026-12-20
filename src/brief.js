@@ -53,13 +53,20 @@ function patternHits(pattern) {
   return { hits, rests, len: (pattern || '').length || 1 };
 }
 
+/** Tempo band → brief energy (BPM is usually static; groove may still vary). */
+export function energyFromBpm(bpm) {
+  const n = +bpm || 72;
+  if (n < 80) return 'ruhig';
+  if (n > 110) return 'lebhaft';
+  return 'mittel';
+}
+
 function grooveStats(groove) {
   if (!Array.isArray(groove) || !groove.length) {
-    return { density: 0.35, energy: 'mittel', arc: [], arpeggio: false, held: false };
+    return { density: 0.35, arc: [], arpeggio: false, held: false };
   }
   let hits = 0,
     rests = 0,
-    len = 0,
     arpeggio = 0,
     held = 0;
   const arc = [];
@@ -70,20 +77,13 @@ function grooveStats(groove) {
       const s = patternHits(p);
       hits += s.hits;
       rests += s.rests;
-      len += s.len;
       if (/[0-3]{3,}/.test(p)) arpeggio += 1;
       if (/^x-{3,}/.test(p) || /x-{4,}/.test(p)) held += 1;
     }
   }
   const density = hits / Math.max(1, hits + rests);
-  const counts = { ruhig: 0, mittel: 0, lebhaft: 0 };
-  arc.forEach((e) => {
-    counts[e] = (counts[e] || 0) + 1;
-  });
-  const energy = Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0];
   return {
     density,
-    energy,
     arc,
     arpeggio: arpeggio >= 2,
     held: held >= 2,
@@ -105,7 +105,7 @@ export function fingerprint(snap) {
   const mode = !first ? 'offen' : q0 === 'm' || (q0.startsWith('m') && !q0.startsWith('maj')) ? 'moll' : 'dur';
   const g = grooveStats(snap.groove);
   const movement = snap.movement || 'mix';
-  const energy = movement === 'mix' ? g.energy : movement;
+  const bpm = +snap.bpm || 72;
   return {
     progression: chords.join(' '),
     tonic: first ? sym(first) : '',
@@ -117,14 +117,14 @@ export function fingerprint(snap) {
     triadShare: triadN / n,
     extensionShare: extN / n,
     grooveDensity: g.density,
-    energy,
+    energy: energyFromBpm(bpm),
     arc: g.arc,
     arpeggio: g.arpeggio,
     held: g.held,
     style: snap.style || 'pop',
     mut: +snap.mut || 2,
     program: String(snap.program ?? '0'),
-    bpm: +snap.bpm || 72,
+    bpm,
     movement,
     variantName: snap.variant?.name || 'Original',
     variantText: snap.variant?.text || '',
@@ -169,7 +169,8 @@ function energyClause(fp, seed) {
       `Energie wechselt entlang ${path}`,
     ]);
   }
-  if (fp.energy === 'ruhig') {
+  const grooveFeel = fp.movement !== 'mix' ? fp.movement : fp.energy;
+  if (grooveFeel === 'ruhig') {
     return pickAt(seed, [
       fp.held
         ? 'Groove eher gehalten und luftig, lange Akkorde, wenig Bewegung'
@@ -177,7 +178,7 @@ function energyClause(fp, seed) {
       'Spielweise ruhig und getragen, keine hektischen Fills',
     ]);
   }
-  if (fp.energy === 'lebhaft') {
+  if (grooveFeel === 'lebhaft') {
     return pickAt(seed, [
       fp.arpeggio
         ? 'Lebhafter, dichter Groove mit arpeggierten Figuren und kurzem Atem'
@@ -249,7 +250,7 @@ function closingClause(fp, seed) {
   const hint = bits.length
     ? pickAt(seed, bits)
     : pickAt(seed, ['klare Stimmenführung', 'kein zweites chaotisches Begleitnetz']);
-  return `Instrumental zuerst denkbar; falls Gesang dazu kommt, soll er die Akkorde stützen. Fokus: ${hint}.`;
+  return `Fokus: ${hint}.`;
 }
 
 /** Deterministic Suno Simple Mode brief from an Alchemist snapshot. */
@@ -259,8 +260,9 @@ export function buildSimpleBrief(snap) {
     [fp.progression, fp.style, fp.variantName, fp.energy, fp.program, fp.bpm, fp.movement, fp.mut].join('|'),
   );
   const inst = instrumentLead(fp);
-  const energyAdj = { ruhig: 'ruhiger', mittel: 'mittlerer', lebhaft: 'lebhafter' }[fp.energy] || 'mittlerer';
-  const opening = `Ein ${energyAdj} ${STYLE_LABEL[fp.style] || fp.style}-Entwurf bei ${fp.bpm} BPM mit ${inst} als Ausgangsklang. ${styleTexture(fp, seed)}.`;
+  const tempoFeel =
+    fp.bpm < 80 ? 'eher langsam' : fp.bpm > 110 ? 'eher zügig' : 'im mittleren Tempo';
+  const opening = `Ein ${STYLE_LABEL[fp.style] || fp.style}-Entwurf bei ${fp.bpm} BPM (${tempoFeel}) mit ${inst} als Ausgangsklang. ${styleTexture(fp, seed)}.`;
   const body = `${harmonyClause(fp, seed >>> 3)}. ${energyClause(fp, seed >>> 7)}. ${variantClause(fp, seed >>> 11)}.`;
   const upload = `${uploadClause(seed >>> 15)}.`;
   const end = closingClause(fp, seed >>> 19);

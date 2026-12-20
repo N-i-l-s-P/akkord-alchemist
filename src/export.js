@@ -3,7 +3,7 @@ export function save(blob, ext, name) {
   a.href = URL.createObjectURL(blob);
   a.download = name.toLowerCase() + '.' + ext;
   a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
 }
 
 // Overlap-add the loops so the release tails stay natural

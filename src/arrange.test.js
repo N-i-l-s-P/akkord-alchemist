@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { parse } from './theory.js';
-import { build, chordPreviewABC, toABC } from './arrange.js';
+import { build, chordPreviewABC, FILLS, GROOVES, toABC } from './arrange.js';
 
 const groove = [
   { up: 'x-------', alt: 'x---x---', bass: 'R-------', fill: 'x-x-0123', dyn: '!p!' },
@@ -122,6 +122,27 @@ describe('chordPreviewABC', () => {
   });
 });
 
+describe('groove pool', () => {
+  const upTok = /^[x0-3.-]{8}$/;
+  const bassTok = /^[RFOA.-]{8}$/;
+
+  it('is much larger and mostly rhythmic, not held pads', () => {
+    for (const level of ['ruhig', 'mittel', 'lebhaft']) {
+      expect(GROOVES[level].up.length).toBeGreaterThanOrEqual(16);
+      expect(GROOVES[level].bass.length).toBeGreaterThanOrEqual(10);
+      const unique = new Set(GROOVES[level].up);
+      expect(unique.size).toBe(GROOVES[level].up.length);
+      const groovy = GROOVES[level].up.filter((p) => p.includes('.') || p.includes('x') && (p.match(/x/g) || []).length >= 2);
+      expect(groovy.length).toBeGreaterThan(GROOVES[level].up.length * 0.7);
+      GROOVES[level].up.forEach((p) => expect(p).toMatch(upTok));
+      GROOVES[level].bass.forEach((p) => expect(p).toMatch(bassTok));
+    }
+    expect(FILLS.length).toBeGreaterThanOrEqual(10);
+    expect(new Set(FILLS).size).toBe(FILLS.length);
+    FILLS.forEach((p) => expect(p).toMatch(upTok));
+  });
+});
+
 describe('toABC bar lengths', () => {
   it('gives exactly 8 eighths per bar in both voices', () => {
     const src = parse('Bbm, Gb, Fm, Bbm, Gb, Db, Ab, Bbm');
@@ -149,14 +170,13 @@ describe('toABC bar lengths', () => {
   it('holds the 8-eighth rule for every energy groove pattern', () => {
     const src = parse('C, G, Am, F');
     const v = { name: 'Original', bars: src.map((c) => [{ ...c }]) };
-    const patterns = [
-      { up: 'x-------', bass: 'R-------' },
-      { up: '0-1-2-3-', bass: 'R---F---' },
-      { up: 'x--x--x-', bass: 'R--RF---' },
-      { up: '.x.x.x.x', bass: 'R.R.F.FA' },
-      { up: '01230123', bass: 'RORORORO' },
-      { up: 'x-x-0123', bass: 'R---O-A-' },
-    ];
+    const patterns = [];
+    for (const level of Object.keys(GROOVES)) {
+      GROOVES[level].up.forEach((up, i) => {
+        patterns.push({ up, bass: GROOVES[level].bass[i % GROOVES[level].bass.length] });
+      });
+    }
+    FILLS.forEach((up) => patterns.push({ up, bass: 'R---O-A-' }));
     for (const p of patterns) {
       const g = Array.from({ length: 4 }, () => ({
         up: p.up,

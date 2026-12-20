@@ -53,8 +53,18 @@ describe('fingerprint', () => {
     const quiet = fingerprint(input({ groove: grooveRuhig, movement: 'ruhig' }));
     const lively = fingerprint(input({ groove: grooveLebhaft, movement: 'lebhaft' }));
     expect(lively.grooveDensity).toBeGreaterThan(quiet.grooveDensity);
-    expect(quiet.energy).toBe('ruhig');
-    expect(lively.energy).toBe('lebhaft');
+  });
+
+  it('derives energy from BPM bands, not groove movement', () => {
+    expect(fingerprint(input({ bpm: 72, movement: 'lebhaft', groove: grooveLebhaft })).energy).toBe(
+      'ruhig',
+    );
+    expect(fingerprint(input({ bpm: 96, movement: 'ruhig', groove: grooveRuhig })).energy).toBe(
+      'mittel',
+    );
+    expect(fingerprint(input({ bpm: 128, movement: 'ruhig', groove: grooveRuhig })).energy).toBe(
+      'lebhaft',
+    );
   });
 });
 
@@ -110,10 +120,12 @@ describe('buildSimpleBrief', () => {
     expect(plain).toMatch(/Am F C G/);
   });
 
-  it('reflects groove energy and variant role', () => {
-    const calm = buildSimpleBrief(input({ movement: 'ruhig', groove: grooveRuhig }));
+  it('opens with BPM tempo feel, not mittlerer-Entwurf; no vocal cue', () => {
+    const calm = buildSimpleBrief(input({ bpm: 68, movement: 'mix', groove: grooveRuhig }));
+    const mid = buildSimpleBrief(input({ bpm: 96 }));
     const wild = buildSimpleBrief(
       input({
+        bpm: 132,
         movement: 'lebhaft',
         groove: grooveLebhaft,
         mut: 3,
@@ -124,9 +136,16 @@ describe('buildSimpleBrief', () => {
         },
       }),
     );
-    expect(calm).not.toBe(wild);
-    expect(wild).toMatch(/Abenteuer|lebhaft|dicht|getrieben|sprung/i);
-    expect(calm).toMatch(/ruhig|getragen|gehalten|luft/i);
+    expect(calm).toMatch(/68\s*BPM/);
+    expect(calm).toMatch(/eher langsam/i);
+    expect(mid).toMatch(/96\s*BPM/);
+    expect(mid).toMatch(/im mittleren Tempo/i);
+    expect(mid).not.toMatch(/mittlerer\s+\w+-Entwurf/i);
+    expect(wild).toMatch(/132\s*BPM/);
+    expect(wild).toMatch(/eher zügig/i);
+    expect(wild).toMatch(/Abenteuer|dicht|getrieben|sprung/i);
+    expect(calm.toLowerCase()).not.toMatch(/gesang/);
+    expect(wild.toLowerCase()).not.toMatch(/gesang/);
   });
 });
 

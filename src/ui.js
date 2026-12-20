@@ -4,11 +4,28 @@ import { build, chordPreviewABC, groove, newGroove, toABC } from './arrange.js';
 import { ctx, getAudio, hint } from './audio.js';
 import { buildSimpleBrief, buildSongIdeaSeed } from './brief.js';
 import { encodeWav, save } from './export.js';
+import {
+  addKeeper,
+  exportTargets,
+  keeperLabel,
+  removeKeeper,
+  setSelected,
+} from './keeper.js';
+import { zipStore } from './zip.js';
+import { rgbPagesToPdf } from './pdf.js';
 import { applyBarLocks, cloneBar, mergeProgressionWithLocks, pruneLocks } from './locks.js';
 import { chordsFromMidi } from './midi.js';
 import { BIAS_OPTIONS, poolOptions, rollProgression } from './presets.js';
 import { TRICK_FAMILIES } from './tricks.js';
 import { LEGAL, PAYPAL_DONATE_URL, SUITE_APPS } from './legal.js';
+import {
+  QUALITY_OPTIONS,
+  ROOT_OPTIONS,
+  SCALES,
+  appendDraft,
+  buildPalette,
+  draftToFieldText,
+} from './palette.js';
 
 const $ = (id) => document.getElementById(id);
 const SUNO_URL = 'https://suno.com/create';
@@ -18,6 +35,8 @@ let original = [],
   variants = [],
   current = 0,
   locks = new Map(),
+  keepers = [],
+  keeperPlayingId = null,
   synth = null,
   timing = null,
   view = null,
@@ -38,7 +57,8 @@ function fillSelect(el, options, { empty = true } = {}) {
     opt.textContent = o.label;
     el.append(opt);
   }
-  el.value = '';
+  if (empty) el.value = '';
+  else if (options[0]) el.value = options[0].id;
 }
 
 function optionalSelectIds(el) {
@@ -56,8 +76,27 @@ function highlightTile(barIndex) {
   if (tile) tile.classList.add('on');
 }
 
+const PLAY_PATH = 'M8 5v14l11-7z';
+
+function keeperPlayIcon(playingNow) {
+  return playingNow
+    ? '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>'
+    : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + PLAY_PATH + '"/></svg>';
+}
+
+function syncKeeperPlayButtons() {
+  document.querySelectorAll('#keeperList .keeper-play').forEach((btn) => {
+    const on = keeperPlayingId && btn.dataset.id === keeperPlayingId;
+    btn.innerHTML = keeperPlayIcon(!!on);
+    btn.setAttribute('aria-label', on ? 'Gemerkt stoppen' : 'Gemerkt abspielen');
+    btn.title = on ? 'Stopp' : 'Abspielen';
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+}
+
 function stop() {
   playing = false;
+  keeperPlayingId = null;
   if (synth) {
     try {
       synth.stop();
@@ -72,6 +111,7 @@ function stop() {
   }
   document.querySelectorAll('.hl').forEach((e) => e.classList.remove('hl'));
   clearTileHighlight();
+  syncKeeperPlayButtons();
 }
 
 function loopOn() {
@@ -116,6 +156,8 @@ function startBuffer(buf) {
       startTiming();
     } else {
       playing = false;
+      keeperPlayingId = null;
+      syncKeeperPlayButtons();
     }
   };
   synth.start();
@@ -331,7 +373,7 @@ function clearDownstream(keepLocks = false) {
 async function copyField(id, label, openUrl) {
   const text = $(id).value.trim();
   if (!text) {
-    $('xmsg').textContent = 'Zuerst übernehmen, dann Briefe.';
+    $('xmsg').textContent = 'Zuerst Varianten erzeugen, dann Briefe.';
     return;
   }
   // Open before await so popup blockers stay quiet.
@@ -406,8 +448,201 @@ function generate() {
 
 function requireVariants(action) {
   if (variants.length) return true;
-  $('msg').textContent = `Zuerst übernehmen — dann ${action}.`;
+  $('msg').textContent = `Zuerst Varianten erzeugen — dann ${action}.`;
   return false;
+}
+
+function liveExportItem() {
+  if (!variants[current] || !$('abc').value.trim()) return null;
+  return {
+    id: 'live',
+    name: variants[current].name,
+    abc: $('abc').value,
+    program: $('prog').value,
+    bpm: +$('bpm').value || 72,
+    selected: false,
+  };
+}
+
+function currentExportTargets() {
+  return exportTargets(keepers, liveExportItem());
+}
+
+function requireExport(action) {
+  if (currentExportTargets().length) return true;
+  $('xmsg').textContent = `Zuerst Varianten erzeugen oder merken — dann ${action}.`;
+  return false;
+}
+
+function fileStem(name, i) {
+  const base =
+    String(name || 'entwurf')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || 'entwurf';
+  return `${String(i + 1).padStart(2, '0')}-${base}`;
+}
+
+function renderKeeperView(item) {
+  const paper = $('keeperPaper');
+  paper.replaceChildren();
+  return ABCJS.renderAbc(paper, item.abc, { add_classes: true })[0];
+}
+
+function renderKeeperList() {
+  const box = $('keeperList');
+  if (!box) return;
+  if (!keepers.length) {
+    box.replaceChildren();
+    const empty = document.createElement('p');
+    empty.className = 'keeper-empty';
+    empty.textContent = 'Noch nichts gemerkt.';
+    box.append(empty);
+    return;
+  }
+  box.replaceChildren(
+    ...keepers.map((item) => {
+      const row = document.createElement('div');
+      row.className = 'keeper-row';
+      const lab = document.createElement('label');
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = !!item.selected;
+      cb.setAttribute('aria-label', 'Export: ' + keeperLabel(item));
+      cb.addEventListener('change', () => {
+        keepers = setSelected(keepers, item.id, cb.checked);
+      });
+      const txt = document.createElement('span');
+      txt.textContent = keeperLabel(item);
+      lab.append(cb, txt);
+      const play = document.createElement('button');
+      play.type = 'button';
+      play.className = 'player-btn play keeper-play';
+      play.dataset.id = item.id;
+      play.setAttribute('aria-label', 'Gemerkt abspielen');
+      play.title = 'Abspielen';
+      play.setAttribute('aria-pressed', 'false');
+      play.innerHTML = keeperPlayIcon(false);
+      play.addEventListener('click', () => playKeeper(item));
+      const drop = document.createElement('button');
+      drop.type = 'button';
+      drop.textContent = '×';
+      drop.setAttribute('aria-label', 'Aus Merkliste entfernen');
+      drop.title = 'Entfernen';
+      drop.addEventListener('click', () => {
+        if (keeperPlayingId === item.id) stop();
+        keepers = removeKeeper(keepers, item.id);
+        renderKeeperList();
+      });
+      row.append(lab, play, drop);
+      return row;
+    }),
+  );
+  syncKeeperPlayButtons();
+}
+
+async function playKeeper(item) {
+  if (keeperPlayingId === item.id) {
+    stop();
+    $('hear').textContent = '';
+    return;
+  }
+  stop();
+  const kView = renderKeeperView(item);
+  await withMsg('Gemerkt hören …', async () => {
+    const buf = await getAudio(kView, item.abc, item.program);
+    playing = true;
+    keeperPlayingId = item.id;
+    startBuffer(buf);
+    syncKeeperPlayButtons();
+    return hint();
+  });
+}
+
+async function wavBlobFor(item) {
+  const kView = renderKeeperView(item);
+  const buf = await getAudio(kView, item.abc, item.program);
+  return encodeWav(buf, +$('loops').value, kView.getTotalTime() || buf.duration);
+}
+
+function midiBlobFor(item) {
+  const kView = renderKeeperView(item);
+  const r = ABCJS.synth.getMidiFile(kView, { midiOutputType: 'binary', chordsOff: true });
+  const raw = Array.isArray(r) ? r[0] : r;
+  return raw instanceof Blob ? raw : new Blob([raw], { type: 'audio/midi' });
+}
+
+function svgPixelSize(svg) {
+  const vb = svg.viewBox?.baseVal;
+  const attrW = parseFloat(svg.getAttribute('width'));
+  const attrH = parseFloat(svg.getAttribute('height'));
+  const w = (Number.isFinite(attrW) && attrW > 1 ? attrW : 0) || vb?.width || svg.clientWidth || 800;
+  const h = (Number.isFinite(attrH) && attrH > 1 ? attrH : 0) || vb?.height || svg.clientHeight || 400;
+  return { w: Math.max(1, Math.round(w)), h: Math.max(1, Math.round(h)) };
+}
+
+async function svgToRgbPage(svg) {
+  if (!svg.getAttribute('xmlns')) svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  const { w, h } = svgPixelSize(svg);
+  svg.setAttribute('width', String(w));
+  svg.setAttribute('height', String(h));
+  const xml = new XMLSerializer().serializeToString(svg);
+  const url = URL.createObjectURL(new Blob([xml], { type: 'image/svg+xml;charset=utf-8' }));
+  try {
+    const img = new Image();
+    await new Promise((resolve, reject) => {
+      img.onload = resolve;
+      img.onerror = () => reject(Error('Notenblatt konnte nicht gezeichnet werden.'));
+      img.src = url;
+    });
+    const scale = 3;
+    const canvas = document.createElement('canvas');
+    canvas.width = w * scale;
+    canvas.height = h * scale;
+    const c = canvas.getContext('2d');
+    c.fillStyle = '#ffffff';
+    c.fillRect(0, 0, canvas.width, canvas.height);
+    c.imageSmoothingEnabled = false;
+    c.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const pix = c.getImageData(0, 0, canvas.width, canvas.height).data;
+    const rgb = new Uint8Array(canvas.width * canvas.height * 3);
+    for (let i = 0, j = 0; i < pix.length; i += 4, j += 3) {
+      rgb[j] = pix[i];
+      rgb[j + 1] = pix[i + 1];
+      rgb[j + 2] = pix[i + 2];
+    }
+    return { rgb, width: canvas.width, height: canvas.height };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function pdfBlobFor(item) {
+  const abc = String(item.abc || '').trim();
+  if (!abc) throw Error('ABC fehlt.');
+  const paper = $('pdfPaper');
+  paper.replaceChildren();
+  ABCJS.renderAbc(paper, abc, { staffwidth: 740, scale: 1.15 });
+  const svg = paper.querySelector('svg');
+  if (!svg) throw Error('Notenblatt leer.');
+  const page = await svgToRgbPage(svg);
+  return rgbPagesToPdf([page]);
+}
+
+async function saveExportFiles(files) {
+  if (files.length === 1) {
+    save(files[0].blob, files[0].ext, files[0].stem);
+    return;
+  }
+  const packed = [];
+  for (const f of files) {
+    packed.push({
+      name: f.stem.toLowerCase() + '.' + f.ext,
+      data: new Uint8Array(await f.blob.arrayBuffer()),
+    });
+  }
+  const kind = { wav: 'wav', mid: 'midi', abc: 'abc', pdf: 'pdf' }[files[0].ext] || files[0].ext;
+  save(zipStore(packed), 'zip', 'akkord-alchemist-' + kind);
 }
 
 async function withMsg(text, fn) {
@@ -439,6 +674,161 @@ function setupIntroModal() {
     e.preventDefault();
     close();
   });
+}
+
+function setupPaletteModal() {
+  const dlg = $('paletteDialog');
+  if (!dlg) return;
+
+  let draft = [];
+  let selected = null;
+  let paletteSynth = null;
+
+  const rootSel = $('paletteRoot');
+  const scaleSel = $('paletteScale');
+  const qualitySel = $('paletteQuality');
+  const grid = $('paletteGrid');
+  const draftInput = $('paletteDraft');
+  const msg = $('paletteMsg');
+  const btnAppend = $('paletteAppend');
+  const btnClear = $('paletteDraftClear');
+  const btnToField = $('paletteToField');
+
+  rootSel.replaceChildren(
+    ...ROOT_OPTIONS.map((r) => {
+      const opt = document.createElement('option');
+      opt.value = r.id;
+      opt.textContent = r.label;
+      return opt;
+    }),
+  );
+  scaleSel.replaceChildren(
+    ...Object.entries(SCALES).map(([id, s]) => {
+      const opt = document.createElement('option');
+      opt.value = id;
+      opt.textContent = s.label;
+      return opt;
+    }),
+  );
+  fillSelect(qualitySel, QUALITY_OPTIONS, { empty: false });
+  qualitySel.value = 'triad';
+
+  const syncDraftUi = () => {
+    draftInput.value = draftToFieldText(draft);
+    btnClear.disabled = !draft.length;
+    btnToField.disabled = !draft.length;
+    btnAppend.disabled = !selected;
+  };
+
+  const stopPalettePreview = () => {
+    try {
+      paletteSynth?.stop();
+    } catch {
+      /* ignore */
+    }
+    paletteSynth = null;
+  };
+
+  const previewSymbol = async (symbol) => {
+    stop();
+    stopPalettePreview();
+    const bar = parse(symbol);
+    const bpm = +$('bpm').value || 72;
+    const program = $('prog').value;
+    const abc = chordPreviewABC(bar, { bpm, program });
+    const paper = $('palettePreviewPaper');
+    paper.replaceChildren();
+    const view = ABCJS.renderAbc(paper, abc, { add_classes: true })[0];
+    msg.textContent = symbol + ' …';
+    try {
+      const buf = await getAudio(view, abc, program);
+      paletteSynth = ctx.createBufferSource();
+      paletteSynth.buffer = buf;
+      paletteSynth.connect(ctx.destination);
+      paletteSynth.onended = () => {
+        paletteSynth = null;
+        if (msg.textContent.startsWith(symbol)) msg.textContent = symbol;
+      };
+      paletteSynth.start();
+    } catch (e) {
+      msg.textContent = 'Vorhören fehlgeschlagen. ' + (e.message || '');
+    }
+  };
+
+  const renderGrid = () => {
+    const cells = buildPalette({
+      rootId: rootSel.value,
+      scaleId: scaleSel.value,
+      quality: qualitySel.value,
+    });
+    if (selected && !cells.some((c) => c.symbol === selected)) selected = null;
+    grid.replaceChildren(
+      ...cells.map((cell) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'palette-cell';
+        btn.role = 'option';
+        btn.setAttribute('aria-selected', cell.symbol === selected ? 'true' : 'false');
+        btn.textContent = cell.symbol;
+        btn.title = 'Vorhören: ' + cell.symbol;
+        btn.addEventListener('click', () => {
+          selected = cell.symbol;
+          renderGrid();
+          syncDraftUi();
+          previewSymbol(cell.symbol);
+        });
+        return btn;
+      }),
+    );
+    syncDraftUi();
+  };
+
+  const open = () => {
+    selected = null;
+    msg.textContent = '';
+    renderGrid();
+    if (typeof dlg.showModal === 'function') dlg.showModal();
+    else dlg.setAttribute('open', '');
+  };
+  const close = () => {
+    stopPalettePreview();
+    if (typeof dlg.close === 'function') dlg.close();
+    else dlg.removeAttribute('open');
+  };
+
+  $('paletteOpen').onclick = open;
+  $('paletteDialogClose').onclick = close;
+  dlg.addEventListener('click', (e) => {
+    if (e.target === dlg) close();
+  });
+  [rootSel, scaleSel, qualitySel].forEach((el) => {
+    el.onchange = () => {
+      selected = null;
+      msg.textContent = '';
+      renderGrid();
+    };
+  });
+  btnAppend.onclick = () => {
+    if (!selected) return;
+    draft = appendDraft(draft, selected);
+    syncDraftUi();
+    msg.textContent = selected + ' angehängt.';
+  };
+  btnClear.onclick = () => {
+    draft = [];
+    syncDraftUi();
+    msg.textContent = 'Entwurf geleert.';
+  };
+  btnToField.onclick = () => {
+    if (!draft.length) return;
+    const text = draftToFieldText(draft);
+    $('chords').value = text;
+    clearDownstream(true);
+    $('msg').textContent = 'Palette → Folge im Feld — jetzt Varianten erzeugen.';
+    close();
+  };
+
+  syncDraftUi();
 }
 
 function setupLegalAndApps() {
@@ -506,6 +896,7 @@ function setupLegalAndApps() {
 
 export function init() {
   setupIntroModal();
+  setupPaletteModal();
   setupLegalAndApps();
   $('pool').replaceChildren(
     ...poolOptions().map((o) => {
@@ -532,7 +923,7 @@ export function init() {
       $('msg').textContent =
         `MIDI: ${result.bars} Takte` +
         (result.truncated ? ' (gekürzt)' : '') +
-        ' — jetzt übernehmen.';
+        ' — jetzt Varianten erzeugen.';
     } catch (e) {
       $('msg').textContent = e.message || 'MIDI nicht lesbar.';
     }
@@ -556,32 +947,101 @@ export function init() {
     $('loop').title = on ? 'Loop an' : 'Loop';
   };
   $('wav').onclick = () => {
-    if (!requireVariants('WAV-Export') || !view) return;
+    if (!requireExport('WAV-Export')) return;
     withMsg('WAV wird berechnet …', async () => {
       stop();
-      const buf = await getAudio(view, $('abc').value, $('prog').value);
-      new ABCJS.TimingCallbacks(view, {});
-      save(encodeWav(buf, +$('loops').value, view.getTotalTime() || buf.duration), 'wav', variants[current].name);
+      const targets = currentExportTargets();
+      const files = [];
+      for (let i = 0; i < targets.length; i++) {
+        files.push({
+          blob: await wavBlobFor(targets[i]),
+          ext: 'wav',
+          stem: fileStem(targets[i].name, i),
+        });
+      }
+      await saveExportFiles(files);
       return hint();
     });
   };
   $('midi').onclick = () => {
-    if (!requireVariants('MIDI-Export') || !view) return;
+    if (!requireExport('MIDI-Export')) return;
     withMsg('', async () => {
-      const r = ABCJS.synth.getMidiFile(view, { midiOutputType: 'binary', chordsOff: true });
-      save(new Blob([Array.isArray(r) ? r[0] : r], { type: 'audio/midi' }), 'mid', variants[current].name);
+      const targets = currentExportTargets();
+      const files = targets.map((item, i) => ({
+        blob: midiBlobFor(item),
+        ext: 'mid',
+        stem: fileStem(item.name, i),
+      }));
+      await saveExportFiles(files);
     });
   };
   $('abcsave').onclick = () => {
-    if (!requireVariants('ABC-Export')) return;
-    save(new Blob([$('abc').value], { type: 'text/plain' }), 'abc', variants[current].name);
+    if (!requireExport('ABC-Export')) return;
+    const targets = currentExportTargets();
+    const files = targets.map((item, i) => ({
+      blob: new Blob([String(item.abc || '').trim() + '\n'], { type: 'text/plain;charset=utf-8' }),
+      ext: 'abc',
+      stem: fileStem(item.name, i),
+    }));
+    saveExportFiles(files);
+    $('xmsg').textContent =
+      (files.length > 1 ? 'ABC-ZIP gespeichert.' : 'ABC gespeichert.') +
+      ' ABC ist Quelltext — mit TextEdit öffnen oder in der App unter ABC ansehen.';
   };
   $('pdf').onclick = () => {
-    if (!requireVariants('PDF')) return;
+    if (!requireExport('PDF')) return;
+    const targets = currentExportTargets();
+    if (targets.length > 1) {
+      $('xmsg').textContent = 'PDF-ZIP wird erzeugt …';
+      (async () => {
+        try {
+          const files = [];
+          for (let i = 0; i < targets.length; i++) {
+            files.push({
+              blob: await pdfBlobFor(targets[i]),
+              ext: 'pdf',
+              stem: fileStem(targets[i].name, i),
+            });
+          }
+          await saveExportFiles(files);
+          $('xmsg').textContent = 'PDF-ZIP gespeichert.';
+        } catch (e) {
+          $('xmsg').textContent = 'PDF-Export fehlgeschlagen. ' + (e.message || '');
+        }
+      })();
+      return;
+    }
+    if (targets[0].id !== 'live') {
+      const prev = $('abc').value;
+      $('abc').value = targets[0].abc;
+      draw();
+      print();
+      $('abc').value = prev;
+      draw();
+      return;
+    }
     print();
   };
+  $('remember')?.addEventListener('click', () => {
+    if (!requireVariants('Merken') || !$('abc').value.trim()) {
+      $('keeperMsg').textContent = 'Zuerst Varianten erzeugen — dann merken.';
+      return;
+    }
+    keepers = addKeeper(keepers, {
+      id: String(Date.now()) + '-' + Math.random().toString(16).slice(2, 6),
+      name: variants[current].name,
+      abc: $('abc').value,
+      program: $('prog').value,
+      bpm: +$('bpm').value || 72,
+      selected: false,
+    });
+    renderKeeperList();
+    $('keeperMsg').textContent =
+      keepers.length >= 10 ? 'Gemerkt. Ältester Eintrag ist rausgefallen (max. 10).' : 'Gemerkt.';
+  });
+  renderKeeperList();
   $('briefs').onclick = () => {
-    if (!requireVariants('Briefe')) return;
+    if (!requireVariants('Briefe')) return; // live draft only
     refreshBriefs();
     $('xmsg').textContent = 'Briefe aktualisiert.';
   };
@@ -592,7 +1052,7 @@ export function init() {
   $('go').onclick = () => {
     const result = generate();
     if (result === false) return;
-    $('msg').textContent = result === true ? 'Übernommen.' : result + ' — übernommen.';
+    $('msg').textContent = result === true ? 'Varianten erzeugt.' : result + ' — Varianten erzeugt.';
   };
 
   $('variant').onchange = () => {
@@ -660,7 +1120,7 @@ export function init() {
     clearDownstream(true);
     const kept = locks.size;
     $('msg').textContent =
-      roll.label + (kept ? ` · ${kept} gesperrt` : '') + ' — jetzt übernehmen.';
+      roll.label + (kept ? ` · ${kept} gesperrt` : '') + ' — jetzt Varianten erzeugen.';
   };
 
   clearDownstream();
