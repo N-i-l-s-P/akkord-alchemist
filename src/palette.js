@@ -135,3 +135,46 @@ export function appendDraft(draft, symbol) {
 export function draftToFieldText(draft) {
   return (draft || []).filter(Boolean).join(', ');
 }
+
+const SUGGEST_KINDS = [
+  { kind: 'vertraut', label: 'Vertraut' },
+  { kind: 'sog', label: 'Mehr Sog' },
+  { kind: 'weich', label: 'Weich' },
+  { kind: 'ueberraschend', label: 'Überraschend' },
+  { kind: 'offen', label: 'Offen' },
+];
+
+function namedChord(root, q, set) {
+  const r = mod(root);
+  return sym(chord(r, q, null, set[r]));
+}
+
+/**
+ * Five layperson next-chord colours after `prev` in the chosen key/scale.
+ * @returns {{ kind: string, label: string, symbol: string }[]}
+ */
+export function suggestNext({ prev, rootId = 'C', scaleId = 'major' } = {}) {
+  const tonic = ROOT_OPTIONS.some((r) => r.id === rootId) ? pcOf(rootId) : 0;
+  const set = nameSetForRoot(rootId);
+  const minorish = scaleId === 'minor' || scaleId === 'dorian' || scaleId === 'phrygian';
+  const from = prev?.root ?? tonic;
+  const fifth = mod(from + 7);
+  const vertrautQ = minorish && mod(fifth - tonic) === 7 ? 'm' : '';
+  const picks = {
+    vertraut: namedChord(fifth, from === tonic && !minorish ? '' : vertrautQ, set),
+    sog: namedChord(mod(tonic + (minorish ? 7 : 4)), '7', set),
+    weich: namedChord(mod(tonic + 2), minorish ? 'm7b5' : 'm7', set),
+    ueberraschend: namedChord(mod(tonic + 8), 'maj7', set),
+    offen: namedChord(fifth, 'sus4', set),
+  };
+  if (prev && picks.vertraut === sym(prev)) {
+    picks.vertraut = namedChord(tonic, minorish ? 'm' : '', set);
+  }
+  const used = new Set();
+  return SUGGEST_KINDS.map((row) => {
+    let symbol = picks[row.kind];
+    if (used.has(symbol)) symbol = namedChord(mod(pcOf(symbol) + 5), '', set);
+    used.add(symbol);
+    return { ...row, symbol };
+  });
+}

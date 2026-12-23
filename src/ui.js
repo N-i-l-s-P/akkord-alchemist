@@ -1,20 +1,46 @@
 import ABCJS from 'abcjs';
-import { MAX_BARS, clampChords, parse, pick, sym } from './theory.js';
-import { build, chordPreviewABC, groove, newGroove, toABC } from './arrange.js';
+import { MAX_BARS, MAX_CHORDS_PER_BAR, clampBar, clampChords, parse, pcOf, sym, useSpelling, withSpelling } from './theory.js';
+import { rememberWorlds, rollWorld } from './worlds.js';
+import { discoveryChanged, heardDiscovery, keepDiscovery, previousDiscovery, rememberStart, renderDiscovery, setupWorldChoices } from './discovery.js';
+import { atTempo, offsetAtTempo, tempoOf } from './tempo.js';
+import { applyEmotion, EMOTIONS, emotionLevel, MAX_EMOTION_STEPS, nextSwitchAt, undoEmotion } from './emotions.js';
+import { createReturnPoints, draftPreview, exportContext, heardGrid, repeatsEditTap } from './workbench.js';
+import {
+  LIBRARY_KEY,
+  backupLabel,
+  createSession,
+  renameSession,
+  serializeSessionFile,
+  sessionFileName,
+  sessionSummary,
+  parseSessionFile,
+  nextIdeaName,
+} from './session.js';
+import { bootLibrary, createMemoryStore, openSessionStore } from './sessionStore.js';
+import { build, chordPreviewABC, groove, newGroove, restoreGroove, toABC } from './arrange.js';
 import { ctx, getAudio, hint } from './audio.js';
 import { buildSimpleBrief, buildSongIdeaSeed } from './brief.js';
 import { encodeWav, save } from './export.js';
 import {
+  STORE_KEY,
   addKeeper,
+  assignCompare,
   exportTargets,
   keeperLabel,
+  keeperStatus,
+  MAX_KEEPERS,
+  mergeKeepers,
+  pushThrow,
   removeKeeper,
+  renameKeeper,
   setSelected,
 } from './keeper.js';
+import { FORM_CATALOG, assembleForm, formFits, sectionPlan } from './form.js';
 import { zipStore } from './zip.js';
 import { rgbPagesToPdf } from './pdf.js';
-import { applyBarLocks, cloneBar, mergeProgressionWithLocks, pruneLocks } from './locks.js';
+import { applyBarLocks, cloneBar, mergeProgressionWithLocks, pruneLocks, replaceUnlockedBar } from './locks.js';
 import { chordsFromMidi } from './midi.js';
+import { BASS_STYLES, CHARACTERS, SPIELWEISEN } from './groove.js';
 import { BIAS_OPTIONS, poolOptions, rollProgression } from './presets.js';
 import { TRICK_FAMILIES } from './tricks.js';
 import { LEGAL, PAYPAL_DONATE_URL, SUITE_APPS } from './legal.js';
@@ -25,23 +51,57 @@ import {
   appendDraft,
   buildPalette,
   draftToFieldText,
+  suggestNext,
 } from './palette.js';
 
 const $ = (id) => document.getElementById(id);
 const SUNO_URL = 'https://suno.com/create';
 const MASTERMIND_URL = 'https://suno-mastermind-v2.vercel.app/';
+const points = createReturnPoints();
+let sourceText = '';
+let liveBriefs = {};
+let previousDraft = null;
+let audioRequest = 0;
+let audioTarget = '';
+let hearSource = 'edit';
+let discovery = null;
+let discoveryView = null;
+let editLoop = false;
+let editBpm = 72;
+let draftBpm = 72;
+let soundingBpm = 72;
+let pausedBeats = 0;
+let tempoTimer;
+let emotionTimer = 0;
+let switchTimer = 0;
+let editEmotions = {};
+let editEmotionSkip = {};
+let editEmotionTrail = [];
+let sessionStore = null;
+let currentSession = null;
+let sessions = [];
+let saveTimer = 0;
+let playView = null;
+let paperView = null;
+let playDuration = 0;
+let playBar = 1;
+let progressRaf = 0;
 
 let original = [],
   variants = [],
   current = 0,
   locks = new Map(),
+  focusBar = -1,
   keepers = [],
+  throws = [],
+  formState = null,
   keeperPlayingId = null,
   synth = null,
   timing = null,
   view = null,
-  previewView = null,
-  playing = false;
+  playing = false,
+  playOffset = 0,
+  playClock = 0;
 
 function fillSelect(el, options, { empty = true } = {}) {
   el.replaceChildren();
@@ -67,13 +127,22 @@ function optionalSelectIds(el) {
 }
 
 function clearTileHighlight() {
-  document.querySelectorAll('#tiles .tile.on').forEach((el) => el.classList.remove('on'));
+  document.querySelectorAll('#tiles .tile.on, #discoveryBars .on').forEach((el) => el.classList.remove('on'));
+  $('discoveryBars').querySelector('.beat')?.classList.remove('beat');
 }
 
 function highlightTile(barIndex) {
   clearTileHighlight();
+  if (discovery) $('discoveryBars').children[barIndex]?.classList.add('on');
   const tile = document.querySelector(`#tiles .tile[data-bar="${barIndex}"]`);
-  if (tile) tile.classList.add('on');
+  if (!tile) return;
+  tile.classList.add('on');
+  const grid = $('tiles');
+  const row = tile.getBoundingClientRect();
+  const bounds = grid.getBoundingClientRect();
+  if (row.top < bounds.top || row.bottom > bounds.bottom) {
+    grid.scrollTop += row.top - bounds.top - grid.clientHeight / 2 + row.height / 2;
+  }
 }
 
 const PLAY_PATH = 'M8 5v14l11-7z';
@@ -85,25 +154,50 @@ function keeperPlayIcon(playingNow) {
 }
 
 function syncKeeperPlayButtons() {
+  syncPlaybar();
+  for (const id of ['play', 'previewDraft']) {
+    $(id)?.setAttribute('aria-pressed', String(audioTarget === id));
+  }
+  if ($('previewDraft')) $('previewDraft').textContent = audioTarget === 'previewDraft' ? '■ Stopp' : '▶ Vorhören';
   document.querySelectorAll('#keeperList .keeper-play').forEach((btn) => {
     const on = keeperPlayingId && btn.dataset.id === keeperPlayingId;
     btn.innerHTML = keeperPlayIcon(!!on);
-    btn.setAttribute('aria-label', on ? 'Gemerkt stoppen' : 'Gemerkt abspielen');
+    const name = btn.closest('.keeper-row').querySelector('.keeper-name').value;
+    btn.setAttribute('aria-label', `${name} ${on ? 'stoppen' : 'abspielen'}`);
+    btn.closest('.keeper-row').classList.toggle('is-playing', !!on);
     btn.title = on ? 'Stopp' : 'Abspielen';
     btn.setAttribute('aria-pressed', on ? 'true' : 'false');
   });
 }
 
-function stop() {
-  playing = false;
-  keeperPlayingId = null;
+let playGain = null;
+let fading = null;
+let fadingGain = null;
+
+function haltSource(node) {
+  if (!node) return;
+  node.onended = null;
+  try {
+    node.stop();
+  } catch {
+    /* already stopped */
+  }
+}
+
+function releaseAudio() {
+  haltSource(fading);
+  fading = null;
+  if (fadingGain) {
+    try { fadingGain.disconnect(); } catch { /* already disconnected */ }
+    fadingGain = null;
+  }
   if (synth) {
-    try {
-      synth.stop();
-    } catch {
-      /* already stopped */
-    }
+    haltSource(synth);
     synth = null;
+  }
+  if (playGain) {
+    try { playGain.disconnect(); } catch { /* already disconnected */ }
+    playGain = null;
   }
   if (timing) {
     timing.stop();
@@ -111,11 +205,26 @@ function stop() {
   }
   document.querySelectorAll('.hl').forEach((e) => e.classList.remove('hl'));
   clearTileHighlight();
+}
+
+function stop() {
+  clearTimeout(tempoTimer);
+  clearTimeout(emotionTimer);
+  clearTimeout(switchTimer);
+  audioRequest++;
+  audioTarget = '';
+  $('hear').textContent = '';
+  playing = false;
+  pausedBeats = 0;
+  keeperPlayingId = null;
+  releaseAudio();
   syncKeeperPlayButtons();
+  stopProgress();
 }
 
 function loopOn() {
-  return $('loop')?.getAttribute('aria-pressed') === 'true';
+  if (audioTarget === 'keeper') return !!keepers.find(k => k.id === keeperPlayingId)?.loop;
+  return discovery ? true : editLoop;
 }
 
 function startTiming() {
@@ -123,8 +232,9 @@ function startTiming() {
     timing.stop();
     timing = null;
   }
-  if (!view) return;
-  timing = new ABCJS.TimingCallbacks(view, {
+  const score = !$('paper')?.hidden && paperView ? paperView : playView;
+  if (!score) return;
+  timing = new ABCJS.TimingCallbacks(score, {
     eventCallback: (ev) => {
       document.querySelectorAll('.hl').forEach((e) => e.classList.remove('hl'));
       if (!ev) {
@@ -133,17 +243,26 @@ function startTiming() {
       }
       if (ev.elements) ev.elements.flat().forEach((e) => e.classList.add('hl'));
       const bar = barIndexFromEvent(ev);
-      if (bar >= 0) highlightTile(bar);
+      if (bar >= 0 && !discovery) {
+        playBar = bar + 1;
+        highlightTile(bar);
+        syncBarLabel();
+      }
     },
   });
-  timing.start();
+  timing.start(heardSeconds(), 'seconds');
 }
 
-function startBuffer(buf) {
-  synth = ctx.createBufferSource();
-  synth.buffer = buf;
-  synth.connect(ctx.destination);
-  synth.onended = () => {
+function followVisibleScore() {
+  if (playing && audioTarget === 'play') startTiming();
+}
+
+function armSource(buf, offset, source, gain) {
+  source.buffer = buf;
+  source.connect(gain);
+  gain.connect(ctx.destination);
+  source.onended = () => {
+    if (synth !== source) return;
     synth = null;
     if (timing) {
       timing.stop();
@@ -151,27 +270,155 @@ function startBuffer(buf) {
     }
     document.querySelectorAll('.hl').forEach((e) => e.classList.remove('hl'));
     clearTileHighlight();
-    if (playing && loopOn()) {
-      startBuffer(buf);
-      startTiming();
+    if (playing && loopOn() && audioTarget !== 'previewDraft' && audioTarget !== 'bar') {
+      startBuffer(buf, 0);
+      if (audioTarget === 'play') {
+        startTiming();
+        startProgress();
+      }
     } else {
-      playing = false;
-      keeperPlayingId = null;
-      syncKeeperPlayButtons();
+      stop();
     }
   };
-  synth.start();
+  source.start(0, Math.max(0, offset));
 }
 
-function draw() {
+function startBuffer(buf, offset = 0) {
+  releaseAudio();
+  synth = ctx.createBufferSource();
+  playGain = ctx.createGain();
+  playOffset = Math.max(0, offset);
+  playClock = ctx.currentTime;
+  armSource(buf, playOffset, synth, playGain);
+}
+
+function crossfadeTo(buf, offset = 0) {
+  if (!synth || !playGain || !ctx) {
+    startBuffer(buf, offset);
+    return;
+  }
+  const fade = 0.045;
+  const now = ctx.currentTime;
+  haltSource(fading);
+  if (fadingGain) {
+    try { fadingGain.disconnect(); } catch { /* already disconnected */ }
+  }
+  fading = synth;
+  fadingGain = playGain;
+  fading.onended = null;
+  fadingGain.gain.cancelScheduledValues(now);
+  fadingGain.gain.setValueAtTime(fadingGain.gain.value, now);
+  fadingGain.gain.linearRampToValueAtTime(0, now + fade);
+  const outgoing = fading;
+  fading.stop(now + fade + 0.02);
+  fading.onended = () => {
+    if (fading !== outgoing) return;
+    fading = null;
+    try { fadingGain?.disconnect(); } catch { /* already disconnected */ }
+    fadingGain = null;
+  };
+  synth = ctx.createBufferSource();
+  playGain = ctx.createGain();
+  playGain.gain.setValueAtTime(0, now);
+  playGain.gain.linearRampToValueAtTime(1, now + fade);
+  playOffset = Math.max(0, offset);
+  playClock = now;
+  armSource(buf, playOffset, synth, playGain);
+}
+
+function heardSeconds() {
+  if (!playing) return 0;
+  return playOffset + Math.max(0, ctx.currentTime - playClock);
+}
+
+// All audition paths share one transport, including cancellation while samples load.
+async function audition(target, item, offset = 0, keepBeat = false) {
+  // Render at the new tempo without repitching samples or stopping the old
+  // buffer during synthesis. A newer request or a pause cancels the swap.
+  const replacing = keepBeat && playing && audioTarget === 'play' && target === 'play';
+  if (!replacing) stop();
+  const request = ++audioRequest;
+  audioTarget = target;
+  const bpm = tempoOf(item);
+  if (!replacing) soundingBpm = bpm;
+  if (target === 'keeper') keeperPlayingId = item.id;
+  syncKeeperPlayButtons();
+  if (!replacing) $('hear').textContent = 'Klänge laden …';
+  try {
+    const score = target === 'play' && hearSource === 'edit'
+      ? discoveryView ?? view
+      : ABCJS.renderAbc('keeperPreview', item.abc, { responsive: 'resize', add_classes: true })[0];
+    if (!replacing) playView = score;
+    const buf = await getAudio(score, item.abc, item.program);
+    if (request !== audioRequest) return;
+    if (replacing) {
+      offset = offsetAtTempo(heardSeconds(), soundingBpm, bpm, item.bars?.length ?? variants[current]?.bars.length);
+      playView = score;
+    }
+    soundingBpm = bpm;
+    playing = true;
+    playDuration = buf.duration || 0;
+    const startAt = offset < buf.duration ? offset : 0;
+    if (replacing) crossfadeTo(buf, startAt);
+    else startBuffer(buf, startAt);
+    if (audioTarget === 'play') {
+      startTiming();
+      startProgress();
+      syncPlaybar();
+    }
+    if (target === 'bar') highlightTile(focusBar);
+    $('hear').textContent = [target === 'keeper' || (discovery && target === 'play') ? '' : item.name, hint()].filter(Boolean).join(' · ');
+  } catch (error) {
+    if (request !== audioRequest) return;
+    stop();
+    $('hear').textContent = 'Vorhören fehlgeschlagen. ' + error.message;
+  }
+}
+
+function draw(adoptView = null) {
+  if (adoptView) {
+    // Keep the same buffer, pending audio request and ABC timing callbacks alive.
+    $('paper').replaceChildren(...adoptView.paper.childNodes);
+    view = paperView = adoptView.score;
+    return;
+  }
   stop();
+  renderEditScore();
+}
+
+function scoreAbc() {
+  if (discovery) return heardDiscovery(discovery, hearSource)?.abc?.trim() || '';
+  return $('abc').value.trim();
+}
+
+function refreshScore() {
+  if ($('paper')?.hidden) return;
+  const abc = scoreAbc();
+  if (!abc) {
+    $('paper').replaceChildren();
+    paperView = null;
+    if (!discovery) view = null;
+    return;
+  }
+  const score = ABCJS.renderAbc('paper', abc, { responsive: 'resize', add_classes: true })[0];
+  paperView = score;
+  if (!discovery) {
+    view = score;
+    if (!playing) playView = view;
+  }
+  followVisibleScore();
+}
+
+function renderEditScore() {
   const abc = $('abc').value.trim();
   if (!abc) {
     $('paper').replaceChildren();
     view = null;
     return;
   }
-  view = ABCJS.renderAbc('paper', abc, { responsive: 'resize', add_classes: true })[0];
+  view = paperView = ABCJS.renderAbc('paper', abc, { responsive: 'resize', add_classes: true })[0];
+  if (!playing) playView = view;
+  else followVisibleScore();
 }
 
 function snapshot() {
@@ -180,47 +427,804 @@ function snapshot() {
     style: $('style').value,
     mut: +$('mut').value,
     program: $('prog').value,
-    bpm: +$('bpm').value || 72,
+    bassProgram: $('bassProg')?.value || 'same',
+    lage: $('lage')?.value || 'kompakt',
+    bpm: editBpm,
     movement: $('pat').value,
     groove,
   };
 }
 
-function refreshBriefs() {
-  if (!variants[current]) {
-    $('briefText').value = '';
-    $('ideaText').value = '';
-    return;
-  }
-  const snap = snapshot();
-  $('briefText').value = buildSimpleBrief(snap);
-  $('ideaText').value = buildSongIdeaSeed(snap);
+function cloneVariants(list) {
+  return (list || []).map((v) => ({
+    ...v,
+    bars: (v.bars || []).map((bar) => cloneBar(bar)),
+  }));
 }
 
-function syncScore() {
-  if (!variants[current]) return;
-  $('abc').value = toABC(variants[current], {
-    bpm: +$('bpm').value || 72,
-    program: $('prog').value,
+function firstChords(bars) {
+  return (bars || []).map((bar) => ({ ...(bar[0] || bar) }));
+}
+
+function fillVariantSelect() {
+  const sel = $('variant');
+  sel.replaceChildren(
+    ...variants.map((v, i) => {
+      const opt = document.createElement('option');
+      opt.value = String(i);
+      opt.textContent = v.name;
+      return opt;
+    }),
+  );
+  sel.disabled = !variants.length;
+}
+
+function saveStore() {
+  queueSave();
+}
+
+function queueSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    persistSession().catch(() => {
+      $('storageMsg').textContent = 'Speichern im Browser fehlgeschlagen. Änderungen bleiben nur in diesem Tab.';
+    });
+  }, 280);
+}
+
+function snapshotSession() {
+  if (!currentSession) return null;
+  return {
+    ...currentSession,
+    discovering: !!discovery,
+    discoveryIndex: discovery ? throws.indexOf(discovery) : 0,
+    keepers,
+    throws,
+    live: captureWorkbench(),
+    origin: points.start(),
+    previous: points.previous(),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+async function persistSession() {
+  if (!sessionStore || !currentSession) return;
+  currentSession = snapshotSession();
+  await sessionStore.put(currentSession);
+  await sessionStore.setActive(currentSession.id);
+  sessions = await sessionStore.list();
+  $('storageMsg').textContent = '';
+  syncSessionChrome();
+}
+
+function syncSessionChrome() {
+  if ($('sessionName')) $('sessionName').textContent = currentSession?.name || 'Neue Session';
+  const label = backupLabel(currentSession?.backedUpAt);
+  if ($('backupHint')) $('backupHint').textContent = label;
+  if ($('sessionBackupHint')) $('sessionBackupHint').textContent = label;
+}
+
+function syncHearMode() {
+  $('hearOrigin')?.setAttribute('aria-pressed', String(hearSource === 'origin'));
+  $('hearEdit')?.setAttribute('aria-pressed', String(hearSource === 'edit'));
+  syncHeart();
+}
+
+function syncHeart() {
+  const status = keeperStatus(keepers, selectedPlayItem());
+  const saved = status === 'saved';
+  const heart = $('remember');
+  heart.classList.toggle('main', !!discovery && !saved);
+  heart.classList.toggle('is-saved', saved);
+  heart.disabled = status === 'empty' || saved || !!(audioTarget && audioTarget !== 'play') ||
+    (playing && soundingBpm !== tempoOf(selectedPlayItem() ?? {}));
+  const name = discovery?.name ?? (hearSource === 'origin' ? 'Original' : 'Idee');
+  const label = `${name} ${saved ? 'gespeichert' : 'speichern'}`;
+  if ($('heartLabel').textContent !== label) $('heartLabel').textContent = label;
+}
+
+function activeTake() {
+  if (discovery) return heardDiscovery(discovery, hearSource);
+  return hearSource === 'origin' ? points.start() : variants[current];
+}
+
+function syncBarLabel() {
+  const bars = activeTake()?.bars?.length || 0;
+  $('playBars').textContent = bars ? `Takt ${Math.min(Math.max(playBar, 1), bars)} von ${bars}` : '';
+}
+
+function syncPlaybar() {
+  const take = activeTake();
+  const auditioned = keeperPlayingId && keepers.find(k => k.id === keeperPlayingId);
+  const draft = audioTarget === 'previewDraft';
+  const has = !!(take || auditioned || draft);
+  const simple = !!discovery || draft;
+  const tempoLocked = hearSource === 'origin';
+  if ($('playbar')) $('playbar').hidden = !has;
+  document.body.classList.toggle('has-playbar', has);
+  $('transport').hidden = !!auditioned;
+  $('keeperAudition').hidden = !auditioned;
+  $('keeperPlaying').textContent = auditioned ? auditioned.name : '';
+  $('transport').classList.toggle('simple', simple);
+  for (const id of ['rewind', 'stop', 'loop', 'playBars']) $(id).hidden = simple;
+  const active = audioTarget === 'play';
+  $('play').hidden = draft;
+  $('stop').hidden = simple && !draft;
+  $('play').title = active ? 'Pause' : 'Abspielen';
+  $('play').setAttribute('aria-label', $('play').title);
+  $('play').querySelector('path').setAttribute('d', active ? 'M6 5h4v14H6zm8 0h4v14h-4z' : PLAY_PATH);
+  $('remember').hidden = draft;
+  $('playName').textContent = draft ? 'Eigene Akkordfolge' : take?.name || '';
+  syncBarLabel();
+  setGrooveLock('loop', loopOn());
+  $('loop').title = loopOn() ? 'Loop an' : 'Loop';
+  const origin = hearSource === 'origin';
+  const bpm = draft ? draftBpm : discovery || origin ? tempoOf(take || {}) : editBpm;
+  $('tempoControl').hidden = draft;
+  $('tempoSlider').hidden = tempoLocked || draft;
+  $('bpm').disabled = tempoLocked || draft;
+  $('bpm').value = bpm;
+  $('bpm').setAttribute('aria-valuetext', `${bpm} BPM`);
+  $('tempoValue').textContent = `${origin && !draft ? 'Original · ' : ''}${playing ? soundingBpm : bpm} BPM`;
+  $('hearOrigin').parentElement.hidden = discovery ? !discoveryChanged(discovery) : simple;
+  $('transport').classList.toggle('comparing', !!discovery && discoveryChanged(discovery));
+  // Restore actions stay out of the beginner flow; hearing Original is enough.
+  $('restoreStart').hidden = true;
+  $('previousTake').hidden = true;
+  if ($('restoreStart').closest('.restore-row')) $('restoreStart').closest('.restore-row').hidden = true;
+  syncHearMode();
+}
+
+function stopProgress() {
+  if (progressRaf) cancelAnimationFrame(progressRaf);
+  progressRaf = 0;
+  if ($('playProgress') && !playing) $('playProgress').style.width = playBar > 1 ? $('playProgress').style.width : '0%';
+}
+
+function startProgress() {
+  stopProgress();
+  let lastStep = -1;
+  const tick = () => {
+    if (!playing || !playDuration || !$('playProgress')) return;
+    const seconds = heardSeconds();
+    const ratio = Math.min(1, seconds / playDuration);
+    $('playProgress').style.width = `${ratio * 100}%`;
+    if (discovery) {
+      const step = Math.min(discovery.bars.length * 8 - 1, Math.floor(seconds * soundingBpm / 30));
+      if (step !== lastStep) {
+        lastStep = step;
+        playBar = Math.floor(step / 8) + 1;
+        highlightTile(playBar - 1);
+        $('discoveryBars').children[playBar - 1]?.children[step % 8]?.classList.add('beat');
+      }
+    }
+    progressRaf = requestAnimationFrame(tick);
+  };
+  tick();
+}
+
+function selectedPlayItem() {
+  if (discovery) return heardDiscovery(discovery, hearSource);
+  if (hearSource === 'origin') {
+    const start = points.start();
+    if (start) return { ...start, name: 'Original' };
+  }
+  return liveExportItem();
+}
+
+function playSelected(offset = 0, keepBeat = false) {
+  const item = selectedPlayItem();
+  if (!item || (hearSource === 'edit' && !view && !discoveryView)) return;
+  audition('play', item, offset, keepBeat);
+}
+
+function setHearSource(next) {
+  if (next === hearSource) return;
+  if (next === 'origin' && discovery && !discoveryChanged(discovery)) return;
+  if (next === 'origin' && !discovery && !points.start()) return;
+  clearTimeout(tempoTimer);
+  clearTimeout(emotionTimer);
+  const resume = audioTarget === 'play';
+  hearSource = next;
+  renderHeardTiles();
+  if (discovery) renderDiscovery(heardDiscovery(discovery, hearSource), !!variants.length);
+  refreshScore();
+  syncPlaybar();
+  if (resume) playSelected(0, true);
+}
+
+function clearWorkbench() {
+  stop();
+  discovery = discoveryView = null;
+  editLoop = false;
+  editBpm = draftBpm = 72;
+  renderDiscovery(null, false);
+  original = [];
+  variants = [];
+  current = 0;
+  locks = new Map();
+  editEmotions = {};
+  editEmotionSkip = {};
+  editEmotionTrail = [];
+  focusBar = -1;
+  formState = null;
+  liveBriefs = {};
+  sourceText = '';
+  previousDraft = null;
+  hearSource = 'edit';
+  playBar = 1;
+  points.reset();
+  $('workbench').hidden = true;
+  $('welcome').hidden = false;
+  $('output').hidden = true;
+  $('paper').hidden = true;
+  if ($('scoreToggle')) $('scoreToggle').hidden = true;
+  $('scoreToggle')?.setAttribute('aria-expanded', 'false');
+  if ($('scoreToggle')) $('scoreToggle').textContent = 'Notenblatt anzeigen';
+  $('abc').value = '';
+  $('chords').value = '';
+  $('undoDraft').hidden = true;
+  $('tiles').replaceChildren();
+  $('paper').replaceChildren();
+  view = null;
+  playView = null;
+  fillVariantSelect();
+  renderFormSections();
+  syncPlaybar();
+  openArea(null);
+}
+
+async function openSession(id) {
+  stop();
+  clearTimeout(saveTimer);
+  discovery = discoveryView = null;
+  const session = (await sessionStore.get(id)) || currentSession;
+  if (!session) return;
+  currentSession = session;
+  keepers = session.keepers || [];
+  throws = session.throws || [];
+  hearSource = 'edit';
+  playBar = 1;
+  renderDiscovery(null, !!session.live);
+  renderThrows();
+  renderKeeperList();
+  if (session.live?.bars?.length || session.live?.variants?.length) {
+    points.restore(session.origin || session.live, session.previous);
+    restoreWorkbench(session.live, false);
+  } else {
+    clearWorkbench();
+  }
+  const preview = throws[session.discoveryIndex] ?? throws[0];
+  if (session.discovering && preview?.variants?.[0]?.worldId) previewWorld(preview, false);
+  await sessionStore.setActive(session.id);
+  sessions = await sessionStore.list();
+  syncSessionChrome();
+  syncPlaybar();
+  renderSessionList();
+}
+
+function renderSessionList() {
+  const box = $('sessionList');
+  if (!box) return;
+  box.replaceChildren(
+    ...sessions.map((session) => {
+      const row = document.createElement('div');
+      row.className = 'session-row' + (session.id === currentSession?.id ? ' is-active' : '');
+      const meta = sessionSummary(session);
+      const name = document.createElement('strong');
+      name.textContent = meta.name;
+      const info = document.createElement('span');
+      info.className = 'session-meta';
+      info.textContent = `${meta.keeperCount} ${meta.keeperCount === 1 ? 'Idee' : 'Ideen'} · ${new Date(meta.updatedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}`;
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.textContent = session.id === currentSession?.id ? 'Aktiv' : 'Öffnen';
+      open.disabled = session.id === currentSession?.id;
+      open.onclick = async () => {
+        await persistSession();
+        await openSession(session.id);
+        $('sessionMsg').textContent = 'Session geöffnet.';
+      };
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.textContent = 'Löschen';
+      del.onclick = async () => {
+        if (!window.confirm(`Session „${session.name}“ löschen? Das kann nicht rückgängig gemacht werden.`)) return;
+        const wasCurrent = session.id === currentSession?.id;
+        await sessionStore.remove(session.id);
+        sessions = await sessionStore.list();
+        if (wasCurrent) {
+          if (sessions[0]) await openSession(sessions[0].id);
+          else {
+            const fresh = createSession();
+            await sessionStore.put(fresh);
+            await openSession(fresh.id);
+          }
+        }
+        renderSessionList();
+        $('sessionMsg').textContent = 'Session gelöscht.';
+      };
+      row.append(name, info, open, del);
+      return row;
+    }),
+  );
+}
+
+async function bootSessions() {
+  try {
+    sessionStore = await openSessionStore();
+  } catch {
+    sessionStore = createMemoryStore();
+    $('storageMsg').textContent = 'Browser-Speicher nicht verfügbar. Die Session bleibt nur in diesem Tab.';
+  }
+  const library = await bootLibrary(sessionStore, {
+    legacyJson: localStorage.getItem(STORE_KEY),
+    cachedJson: localStorage.getItem(LIBRARY_KEY),
   });
-  draw();
+  sessions = library.sessions;
+  await openSession(library.activeId || sessions[0]?.id);
+}
+
+async function markBackup() {
+  if (!currentSession) return;
+  currentSession = { ...snapshotSession(), backedUpAt: new Date().toISOString() };
+  await persistSession();
+}
+
+function downloadBlob(blob, filename) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+}
+
+function takeId() {
+  return String(Date.now()) + '-' + Math.random().toString(16).slice(2, 6);
+}
+
+function captureWorkbench(name) {
+  if (!variants[current]) return null;
+  return {
+    id: takeId(),
+    name: name || variants[current].name,
+    abc: $('abc').value,
+    program: $('prog').value,
+    bassProgram: $('bassProg')?.value || 'same',
+    lage: $('lage')?.value || 'kompakt',
+    bpm: editBpm,
+    selected: false,
+    compare: null,
+    bars: variants[current].bars.map((bar) => cloneBar(bar)),
+    original: original.map((c) => ({ ...c })),
+    variants: cloneVariants(variants),
+    current,
+    style: $('style').value,
+    mut: +$('mut').value,
+    fuelle: harmonyOpts().fuelle,
+    treue: harmonyOpts().treue,
+    wechsel: harmonyOpts().wechsel,
+    movement: $('pat').value,
+    grooveSettings: grooveSettings(),
+    tricks: $('tricks').value,
+    loop: editLoop,
+    groove: groove ? groove.map((sec) => ({ ...sec })) : null,
+    locks: [...locks.entries()].map(([i, bar]) => [i, cloneBar(bar)]),
+    emotions: { ...editEmotions },
+    emotionSkip: { ...editEmotionSkip },
+    emotionTrail: editEmotionTrail.map((entry) => ({
+      ...entry,
+      bars: entry.bars.map((bar) => cloneBar(bar)),
+      groove: entry.groove ? entry.groove.map((sec) => ({ ...sec })) : null,
+    })),
+    ...liveBriefs,
+    chordsText: sourceText,
+    formId: formState?.formId || '',
+    formMaterial: formState?.material
+      ? Object.fromEntries(
+          Object.entries(formState.material).map(([k, bars]) => [k, bars.map((bar) => cloneBar(bar))]),
+        )
+      : null,
+    sectionLocks: formState?.sectionLocks ? [...formState.sectionLocks] : [],
+  };
+}
+
+function restoreWorkbench(item, switching = true) {
+  if (!item?.bars?.length && !item?.variants?.length) return;
+  const outgoing = switching ? captureWorkbench() : null;
+  const fromKeeper = audioTarget === 'keeper' && item.id === keeperPlayingId;
+  let adoptView = null;
+  if (fromKeeper) {
+    adoptView = { paper: $('keeperPreview'), score: playView };
+    keeperPlayingId = null;
+    audioTarget = 'play';
+    playBar = Math.floor(heardSeconds() * item.bpm / 240) + 1;
+  } else if (discovery && (item === discovery || (audioTarget === 'play' && item.abc === discovery.abc))) {
+    adoptView = { paper: $('previewPaper'), score: discoveryView };
+  }
+  if (discovery) {
+    discovery = discoveryView = null;
+    renderDiscovery(null, true);
+  }
+  sourceText = item.chordsText || firstChords(item.bars).map(sym).join(', ');
+  useSpelling(sourceText);
+  $('chords').value = sourceText;
+  if (item.style) $('style').value = item.style;
+  if (item.mut != null) $('mut').value = String(item.mut);
+  if ($('fuelle') && item.fuelle != null) $('fuelle').value = String(item.fuelle);
+  if ($('treue') && item.treue != null) $('treue').value = String(item.treue);
+  if ($('wechsel') && item.wechsel != null) $('wechsel').value = String(item.wechsel);
+  if (item.program) $('prog').value = String(item.program);
+  if ($('bassProg') && item.bassProgram) $('bassProg').value = String(item.bassProgram);
+  if ($('lage') && item.lage) $('lage').value = item.lage;
+  editBpm = tempoOf(item);
+  if (item.movement) $('pat').value = item.movement;
+  $('tricks').value = item.tricks ?? '';
+  const settings = item.grooveSettings;
+  $('grooveChar').value = settings?.character ?? 'zufall';
+  $('groovePlay').value = settings?.spielweise ?? 'gemischt';
+  $('grooveBass').value = settings?.bass ?? 'familie';
+  setGrooveLock('lockFigure', settings?.lockFigure);
+  setGrooveLock('lockBass', settings?.lockBass);
+  editLoop = !!item.loop;
+  if (item.groove) restoreGroove(item.groove);
+  ensureGroove();
+  locks = new Map((item.locks || []).map(([i, bar]) => [+i, cloneBar(bar)]));
+  editEmotions = { ...(item.emotions || {}) };
+  editEmotionSkip = { ...(item.emotionSkip || {}) };
+  editEmotionTrail = (item.emotionTrail || []).map((entry) => ({
+    ...entry,
+    bars: (entry.bars || []).map((bar) => cloneBar(bar)),
+    groove: entry.groove ? entry.groove.map((sec) => ({ ...sec })) : null,
+  }));
+  renderEmotions();
+  if (item.variants?.length) {
+    variants = cloneVariants(item.variants);
+    original = (item.original || firstChords(variants[0]?.bars)).map((c) => ({ ...c }));
+    current = Math.min(item.current || 0, variants.length - 1);
+    if (keepers.includes(item)) variants[current].name = item.name;
+  } else if (item.bars?.length) {
+    variants = [
+      {
+        name: item.name || 'Idee',
+        text: 'Zurückgeladen.',
+        bars: item.bars.map((bar) => cloneBar(bar)),
+      },
+    ];
+    original = firstChords(item.bars);
+    current = 0;
+  } else {
+    return;
+  }
+  if (item.formId && item.formMaterial) {
+    $('formId').value = item.formId;
+    formState = {
+      formId: item.formId,
+      material: Object.fromEntries(
+        Object.entries(item.formMaterial).map(([k, bars]) => [k, bars.map((bar) => cloneBar(bar))]),
+      ),
+      sectionLocks: new Set(item.sectionLocks || []),
+    };
+  } else {
+    formState = null;
+  }
+  focusBar = -1;
+  fillVariantSelect();
+  show(current, item.abc, adoptView);
+  renderFormSections();
+  if (item.abc && item.briefText != null) liveBriefs.briefText = item.briefText;
+  if (item.abc && item.ideaText != null) liveBriefs.ideaText = item.ideaText;
+  if (switching) {
+    // A saved preview is its own original. Normalize its missing editor defaults
+    // before comparison so restoring it twice cannot erase the previous edit.
+    const ownOriginal = !item.origin || (item.id && item.id === item.origin.id);
+    points.begin(ownOriginal ? captureWorkbench() : item, outgoing);
+  }
+  enterWorkbench(!!adoptView);
+  if (fromKeeper) {
+    syncKeeperPlayButtons();
+    if (playing) {
+      startTiming();
+      startProgress();
+    }
+  }
+  queueSave();
+}
+
+function rememberThrow(snap = captureWorkbench()) {
+  if (!snap) return;
+  throws = pushThrow(throws, points.attach(snap));
+  saveStore();
+  renderThrows();
+}
+
+function freshMaterial(baseBars) {
+  const A = (baseBars || []).map((bar) => cloneBar(bar));
+  const built = build(firstChords(A), $('style').value, +$('mut').value, harmonyOpts());
+  return {
+    A,
+    "A'": (built[1] || built[0]).bars.map((bar) => cloneBar(bar)),
+    B: (built[2] || built[0]).bars.map((bar) => cloneBar(bar)),
+    C: (built[3] || built[0]).bars.map((bar) => cloneBar(bar)),
+  };
+}
+
+function materialForForm(formId, material) {
+  const plan = sectionPlan(formId);
+  const sections = {};
+  for (const [label, key] of Object.entries(plan)) {
+    sections[label] = (material[label] || material[key] || []).map((bar) => cloneBar(bar));
+  }
+  return sections;
+}
+
+function applyFormBars(form) {
+  variants = [
+    {
+      name: form.name,
+      text: 'Songform. Abschnitt sperren oder neu würfeln.',
+      bars: form.bars.map((bar) => cloneBar(bar)),
+    },
+  ];
+  original = firstChords(form.bars);
+  current = 0;
+  locks = pruneLocks(locks, form.bars.length);
+  if ($('chords').value === sourceText) $('chords').value = original.map(sym).join(', ');
+  sourceText = original.map(sym).join(', ');
+  focusBar = -1;
+  fillVariantSelect();
+  show(0);
+}
+
+function renderFormSections() {
+  const box = $('formSections');
+  if (!box) return;
+  if (!formState) {
+    box.replaceChildren();
+    return;
+  }
+  const assembled = assembleForm(formState.formId, materialForForm(formState.formId, formState.material));
+  box.replaceChildren(
+    ...assembled.sections.map((sec, i) => {
+      const row = document.createElement('div');
+      row.className = 'form-row';
+      const locked = formState.sectionLocks.has(String(i));
+      const lock = document.createElement('button');
+      lock.type = 'button';
+      lock.className = 'lock';
+      lock.setAttribute('aria-pressed', locked ? 'true' : 'false');
+      lock.textContent = locked ? '◆' : '◇';
+      lock.title = locked ? 'Abschnitt entsperren' : 'Abschnitt sperren';
+      lock.addEventListener('click', () => {
+        if (formState.sectionLocks.has(String(i))) formState.sectionLocks.delete(String(i));
+        else formState.sectionLocks.add(String(i));
+        renderFormSections();
+      });
+      const label = document.createElement('span');
+      label.textContent =
+        sec.label + ' · Takt ' + (sec.start + 1) + '–' + (sec.start + sec.length);
+      const reroll = document.createElement('button');
+      reroll.type = 'button';
+      reroll.textContent = 'Neu';
+      reroll.disabled = locked;
+      reroll.addEventListener('click', () => rerollFormSection(i));
+      row.append(lock, label, reroll);
+      return row;
+    }),
+  );
+}
+
+function buildSongForm() {
+  if (!requireVariants('Form bauen')) return;
+  const formId = $('formId')?.value || 'loop';
+  const base = formState?.material?.A || variants[current].bars;
+  const sectionLen = base.length;
+  if (!formFits(formId, sectionLen)) {
+    $('formMsg').textContent = 'Diese Form wäre länger als 64 Takte. Kürzere Folge wählen.';
+    return;
+  }
+  const prev = formState?.material;
+  const locksSet = formState?.formId === formId ? formState.sectionLocks : new Set();
+  const next = freshMaterial(base);
+  if (prev) {
+    for (const key of Object.keys(next)) {
+      const keep = [...locksSet].some((idx) => {
+        const assembled = assembleForm(formState.formId, materialForForm(formState.formId, prev));
+        return assembled.sections[+idx]?.key === key || assembled.sections[+idx]?.label === key;
+      });
+      if (keep && prev[key]) next[key] = prev[key].map((bar) => cloneBar(bar));
+    }
+    if ([...locksSet].length && prev.A) next.A = prev.A.map((bar) => cloneBar(bar));
+  }
+  formState = { formId, sectionLen, material: next, sectionLocks: locksSet };
+  const form = assembleForm(formId, materialForForm(formId, next));
+  applyFormBars(form);
+  rememberThrow();
+  renderFormSections();
+  $('formMsg').textContent = form.name + ' gebaut · ' + form.bars.length + ' Takte.';
+}
+
+function rerollFormSection(index) {
+  if (!formState) return;
+  if (formState.sectionLocks.has(String(index))) {
+    $('formMsg').textContent = 'Gesperrter Abschnitt bleibt.';
+    return;
+  }
+  const assembled = assembleForm(formState.formId, materialForForm(formState.formId, formState.material));
+  const sec = assembled.sections[index];
+  if (!sec) return;
+  const key = formState.material[sec.label] ? sec.label : sec.key;
+  const rebuilt = freshMaterial(formState.material.A);
+  formState.material[key] = (rebuilt[key] || rebuilt[sec.key] || rebuilt.B).map((bar) => cloneBar(bar));
+  if (key === 'A') formState.material.A = rebuilt["A'"].map((bar) => cloneBar(bar));
+  const form = assembleForm(formState.formId, materialForForm(formState.formId, formState.material));
+  applyFormBars(form);
+  rememberThrow();
+  renderFormSections();
+  $('formMsg').textContent = sec.label + ' neu gewürfelt.';
+}
+
+function renderThrows() {
+  const sel = $('lastThrows');
+  if (!sel) return;
+  $('throwPicker').hidden = !throws.length;
+  sel.replaceChildren();
+  const empty = document.createElement('option');
+  empty.value = '';
+  empty.textContent = throws.length ? 'Wurf wählen …' : 'Noch keine Würfe';
+  sel.append(empty);
+  throws.forEach((item, i) => {
+    const opt = document.createElement('option');
+    opt.value = String(i);
+    opt.textContent = `${i + 1} · ${item.name || 'Wurf'} · ${item.bpm} BPM · ${item.chordsText?.slice(0, 32) || ''}`;
+    sel.append(opt);
+  });
+  sel.disabled = !throws.length;
+  sel.value = '';
+}
+
+function placeExport() {
+  const output = $('output');
+  const card = $('keeperDialog')?.querySelector('.keeper-dialog-card');
+  if ($('keeperDialog')?.open && card) card.append(output);
+  else if (output.parentElement !== document.querySelector('main')) document.querySelector('main').append(output);
+}
+
+function syncExport() {
+  syncHeart();
+  placeExport();
+  const targets = currentExportTargets();
+  const { label, brief: item } = exportContext(targets);
+  const saved = targets.length > 0 && targets[0].id !== 'live';
+  $('output').hidden = $('keeperDialog')?.open
+    ? $('keeperExtras').hidden || !saved
+    : !discovery && !variants.length;
+  $('exportHint').textContent = label;
+  $('clearSelection').hidden = !saved;
+  $('briefTools').hidden = !item;
+  $('multiHint').hidden = targets.length < 2;
+  $('xmsg').textContent = '';
+  $('briefText').value = item?.briefText ?? '';
+  $('ideaText').value = item?.ideaText ?? '';
+  if (item && item.briefText == null && item.bars?.length) {
+    const snap = {
+      variant: { name: item.name, text: '', bars: item.bars },
+      style: item.style || 'pop',
+      mut: item.mut ?? 2,
+      program: item.program,
+      bassProgram: item.bassProgram || 'same',
+      lage: item.lage || 'kompakt',
+      bpm: item.bpm,
+      movement: item.movement || 'mix',
+      groove: item.groove,
+    };
+    $('briefText').value = buildSimpleBrief(snap);
+    $('ideaText').value = buildSongIdeaSeed(snap);
+  }
+}
+
+function klangOpts() {
+  return {
+    bpm: editBpm,
+    program: $('prog').value,
+    bassProgram: $('bassProg')?.value || 'same',
+    lage: $('lage')?.value || 'kompakt',
+  };
+}
+
+function refreshBriefs() {
+  const snap = snapshot();
+  liveBriefs = { briefText: buildSimpleBrief(snap), ideaText: buildSongIdeaSeed(snap) };
+  syncExport();
+}
+
+function discoverySnap(take = discovery) {
+  if (!take) return null;
+  return {
+    variant: { ...(take.variants?.[0] || {}), name: take.variants?.[0]?.name || take.name, bars: take.bars },
+    style: take.style,
+    mut: take.mut,
+    program: take.program,
+    bassProgram: take.bassProgram,
+    lage: take.lage,
+    bpm: tempoOf(take),
+    movement: take.movement,
+    groove: take.groove,
+  };
+}
+
+function refreshDiscoveryBriefs(force = false) {
+  if (!discovery) return;
+  const snap = discoverySnap();
+  const briefText = buildSimpleBrief(snap);
+  const ideaText = buildSongIdeaSeed(snap);
+  if (force || discovery.briefText == null || discovery.briefText === discovery.autoBrief) discovery.briefText = briefText;
+  if (force || discovery.ideaText == null || discovery.ideaText === discovery.autoIdea) discovery.ideaText = ideaText;
+  discovery.autoBrief = briefText;
+  discovery.autoIdea = ideaText;
+}
+
+function paintDiscovery() {
+  if (!discovery) return;
+  discovery.program = $('prog').value;
+  discovery.bassProgram = $('bassProg')?.value || discovery.bassProgram || 'same';
+  discovery.lage = $('lage')?.value || discovery.lage || 'kompakt';
+  discovery.movement = $('pat').value || discovery.movement;
+  discovery.abc = toABC({ name: discovery.name, bars: discovery.bars }, discovery);
+  if (discovery.variants?.[0]) discovery.variants[0].bars = discovery.bars.map((bar) => cloneBar(bar));
+  const index = throws.indexOf(discovery);
+  if (index >= 0) throws[index] = discovery;
+}
+
+function liveHearItem() {
+  if (discovery) return discovery;
+  if (!variants[current]) return null;
+  return { abc: $('abc').value, program: $('prog').value, bars: variants[current].bars, bpm: editBpm };
+}
+
+function syncScore(live = false) {
+  hearSource = 'edit';
+  if (discovery) {
+    paintDiscovery();
+    renderDiscovery(discovery, !!variants.length);
+    renderTiles(heardDiscovery(discovery, hearSource));
+    if (live) hearNow(discovery);
+    else hearEmotionSoon(discovery);
+    refreshScore();
+    refreshDiscoveryBriefs();
+    syncExport();
+    syncPlaybar();
+    queueSave();
+    return;
+  }
+  if (!variants[current]) return;
+  $('abc').value = toABC(variants[current], klangOpts());
+  refreshScore();
   refreshBriefs();
+  syncPlaybar();
+  if (live) hearNow(liveHearItem());
+  queueSave();
 }
 
 function commitTile(input, barIndex) {
-  const v = variants[current];
+  if (hearSource === 'origin') return;
+  const v = discovery || variants[current];
   if (!v) return;
   const fallback = (v.bars[barIndex] || []).map(sym).join(' ');
+  if (input.value === fallback) return;
   try {
-    const chords = parse(input.value);
+    const parsed = parse(input.value);
+    const chords = clampBar(parsed);
     v.bars[barIndex] = chords;
     if (locks.has(barIndex)) {
       locks.set(barIndex, cloneBar(chords));
-      stampLocksOntoVariants();
+      if (discovery) discovery.locks = [...locks.entries()];
+      else stampLocksOntoVariants();
     }
     input.value = chords.map(sym).join(' ');
     input.classList.remove('err');
-    $('tileMsg').textContent = '';
+    $('tileMsg').textContent =
+      parsed.length > MAX_CHORDS_PER_BAR ? 'Pro Takt höchstens zwei Akkorde.' : '';
     syncScore();
   } catch (e) {
     input.value = fallback;
@@ -234,6 +1238,23 @@ function commitTile(input, barIndex) {
   }
 }
 
+function markFocusTile() {
+  $('rerollBar').hidden = !variants[current]?.bars[focusBar] || locks.has(focusBar);
+  $('rerollBar').textContent = `Takt ${focusBar + 1} neu`;
+  document.querySelectorAll('#tiles .tile').forEach((tile) => {
+    tile.classList.toggle('focus', +tile.dataset.bar === focusBar);
+  });
+}
+
+function harmonyOpts() {
+  return {
+    trickFamilies: optionalSelectIds($('tricks')),
+    fuelle: $('fuelle') ? +$('fuelle').value : 1,
+    treue: $('treue') ? +$('treue').value : 1,
+    wechsel: $('wechsel') ? +$('wechsel').value : 1,
+  };
+}
+
 function stampLocksOntoVariants() {
   for (const v of variants) {
     for (const [i, bar] of locks) {
@@ -243,17 +1264,20 @@ function stampLocksOntoVariants() {
 }
 
 function toggleLock(barIndex) {
-  const v = variants[current];
+  if (hearSource === 'origin') return;
+  const v = discovery || variants[current];
   if (!v?.bars[barIndex]) return;
   if (locks.has(barIndex)) locks.delete(barIndex);
   else {
     locks.set(barIndex, cloneBar(v.bars[barIndex]));
-    stampLocksOntoVariants();
+    if (!discovery) stampLocksOntoVariants();
+    else discovery.locks = [...locks.entries()];
     syncScore();
   }
-  renderTiles(variants[current]);
+  renderTiles(v);
+  if (!$('composer').hidden) updateComposerHint();
   const n = locks.size;
-  $('msg').textContent = n
+  $('tileMsg').textContent = n
     ? n === 1
       ? '1 Takt gesperrt.'
       : n + ' Takte gesperrt.'
@@ -261,52 +1285,56 @@ function toggleLock(barIndex) {
 }
 
 function barIndexFromEvent(ev) {
-  if (!ev || ev.milliseconds == null || !variants[current]) return -1;
-  const bpm = +$('bpm').value || 72;
-  const barMs = 240000 / bpm;
-  return Math.min(variants[current].bars.length - 1, Math.max(0, Math.floor(ev.milliseconds / barMs)));
+  const take = activeTake();
+  if (!ev || ev.milliseconds == null || !take) return -1;
+  const barMs = 240000 / soundingBpm;
+  return Math.min(take.bars.length - 1, Math.max(0, Math.floor(ev.milliseconds / barMs)));
 }
 
-async function previewBar(barIndex) {
-  const v = variants[current];
+function heardTiles() {
+  if (discovery) return heardDiscovery(discovery, hearSource);
+  return heardGrid(hearSource, points.start(), variants[current]);
+}
+
+function renderHeardTiles() {
+  const take = heardTiles();
+  if (take?.bars) renderTiles(take);
+}
+
+function previewBar(barIndex) {
+  const v = heardTiles();
   if (!v?.bars[barIndex]) return;
-  stop();
-  highlightTile(barIndex);
-  const bpm = +$('bpm').value || 72;
-  const program = $('prog').value;
-  const abc = chordPreviewABC(v.bars[barIndex], { bpm, program });
-  previewView = ABCJS.renderAbc('previewPaper', abc, { add_classes: true })[0];
-  await withMsg('Akkord Takt ' + (barIndex + 1) + ' …', async () => {
-    const buf = await getAudio(previewView, abc, program);
-    synth = ctx.createBufferSource();
-    synth.buffer = buf;
-    synth.connect(ctx.destination);
-    synth.onended = () => {
-      if (synth) synth = null;
-      clearTileHighlight();
-    };
-    synth.start();
-    return hint();
-  });
+  focusBar = barIndex;
+  markFocusTile();
+  if (discovery && playing && audioTarget === 'play') return;
+  const klang = discovery
+    ? { program: discovery.program, bassProgram: discovery.bassProgram, lage: discovery.lage, bpm: tempoOf(discovery) }
+    : klangOpts();
+  const abc = chordPreviewABC(v.bars[barIndex], klang);
+  audition('bar', { abc, program: klang.program, name: `Takt ${barIndex + 1}` });
 }
 
 function renderTiles(v) {
+  const viewingOrigin = hearSource === 'origin';
   $('tiles').replaceChildren(
     ...v.bars.map((bar, barIndex) => {
       const locked = locks.has(barIndex);
       const tile = document.createElement('div');
-      tile.className = 'tile' + (locked ? ' locked' : '');
+      tile.className = 'tile' + (locked ? ' locked' : '') + (barIndex === focusBar ? ' focus' : '');
       tile.dataset.bar = String(barIndex);
       const lockBtn = document.createElement('button');
       lockBtn.type = 'button';
       lockBtn.className = 'lock';
+      lockBtn.disabled = viewingOrigin;
       lockBtn.setAttribute('aria-pressed', locked ? 'true' : 'false');
       lockBtn.setAttribute(
         'aria-label',
         locked ? 'Takt ' + (barIndex + 1) + ' entsperren' : 'Takt ' + (barIndex + 1) + ' sperren',
       );
       lockBtn.title = locked ? 'Sperre lösen' : 'Takt sperren';
-      lockBtn.textContent = locked ? '◆' : '◇';
+      lockBtn.innerHTML = locked
+        ? '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>'
+        : '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/></svg>';
       lockBtn.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -315,8 +1343,13 @@ function renderTiles(v) {
       const input = document.createElement('input');
       input.type = 'text';
       input.value = bar.map(sym).join(' ');
+      input.readOnly = viewingOrigin;
       input.setAttribute('aria-label', 'Takt ' + (barIndex + 1));
       input.spellcheck = false;
+      input.addEventListener('focus', () => {
+        focusBar = barIndex;
+        markFocusTile();
+      });
       input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
           e.preventDefault();
@@ -339,41 +1372,13 @@ function renderTiles(v) {
       return tile;
     }),
   );
-}
-
-/** Clear everything from variants onward (pipeline reset). */
-function clearDownstream(keepLocks = false) {
-  stop();
-  original = [];
-  variants = [];
-  current = 0;
-  if (!keepLocks) locks = new Map();
-  view = null;
-  previewView = null;
-  const sel = $('variant');
-  sel.replaceChildren();
-  const empty = document.createElement('option');
-  empty.value = '';
-  empty.textContent = '—';
-  sel.append(empty);
-  sel.value = '';
-  sel.disabled = true;
-  $('info').textContent = '';
-  if ($('tileMsg')) $('tileMsg').textContent = '';
-  $('tiles').replaceChildren();
-  $('abc').value = '';
-  $('paper').replaceChildren();
-  $('previewPaper').replaceChildren();
-  $('briefText').value = '';
-  $('ideaText').value = '';
-  $('hear').textContent = '';
-  $('xmsg').textContent = '';
+  markFocusTile();
 }
 
 async function copyField(id, label, openUrl) {
   const text = $(id).value.trim();
   if (!text) {
-    $('xmsg').textContent = 'Zuerst Varianten erzeugen, dann Briefe.';
+    $('xmsg').textContent = 'Zuerst eine Idee hören, dann Briefe.';
     return;
   }
   // Open before await so popup blockers stay quiet.
@@ -391,57 +1396,293 @@ async function copyField(id, label, openUrl) {
   }
 }
 
-function show(i) {
+function show(i, savedABC, adoptView) {
   if (!variants[i]) return;
+  hearSource = 'edit';
+  $('workbench').hidden = false;
+  $('welcome').hidden = true;
+  $('tileMsg').textContent = '';
+  $('playerMsg').textContent = '';
   current = i;
   stampLocksOntoVariants();
   const v = variants[i];
   const sel = $('variant');
   if (sel.value !== String(i)) sel.value = String(i);
-  $('info').textContent = v.text;
+  const description = i === 0 && variants.length > 1 && !v.worldId ? 'Grundfolge' : v.text;
+  $('info').textContent = `${v.bars.length} ${v.bars.length === 1 ? 'Takt' : 'Takte'} · ${description}`;
   renderTiles(v);
-  $('abc').value = toABC(v, { bpm: +$('bpm').value || 72, program: $('prog').value });
-  draw();
+  $('abc').value = savedABC ?? toABC(v, klangOpts());
+  draw(adoptView);
   refreshBriefs();
+  syncPlaybar();
+  renderEmotions();
+  queueSave();
+}
+
+function emotionState() {
+  if (discovery) {
+    return {
+      emotions: discovery.emotions || {},
+      emotionSkip: discovery.emotionSkip || {},
+      emotionTrail: discovery.emotionTrail || [],
+    };
+  }
+  return { emotions: editEmotions, emotionSkip: editEmotionSkip, emotionTrail: editEmotionTrail };
+}
+
+function renderEmotions() {
+  const box = $('emotionChoices');
+  if (!box) return;
+  const state = emotionState();
+  const latest = state.emotionTrail.at(-1)?.id;
+  const ready = !!(discovery || variants[current]);
+  box.replaceChildren(...EMOTIONS.map((emotion) => {
+    const level = emotionLevel({ emotions: state.emotions }, emotion.id);
+    const wrap = document.createElement('div');
+    wrap.className = 'emotion-choice';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.emotion = emotion.id;
+    button.disabled = !ready || level >= MAX_EMOTION_STEPS;
+    button.append(emotion.label);
+    const step = document.createElement('small');
+    step.textContent = level ? `Stufe ${level} von ${MAX_EMOTION_STEPS}` : 'Noch unverändert';
+    button.append(step);
+    button.onclick = () => chooseEmotion(emotion.id);
+    wrap.append(button);
+    if (latest === emotion.id) {
+      const undo = document.createElement('button');
+      undo.type = 'button';
+      undo.className = 'emotion-undo';
+      undo.dataset.undo = emotion.id;
+      undo.title = `${emotion.label} zurücknehmen`;
+      undo.setAttribute('aria-label', `${emotion.label} zurücknehmen`);
+      undo.textContent = '↶';
+      undo.onclick = (event) => {
+        event.stopPropagation();
+        undoEmotionStep(emotion.id);
+      };
+      wrap.append(undo);
+    }
+    return wrap;
+  }));
+}
+
+function chooseEmotion(id) {
+  const source = discovery || (variants[current] ? {
+    ...captureWorkbench(),
+    bars: variants[current].bars,
+    groove,
+    emotions: editEmotions,
+    emotionSkip: editEmotionSkip,
+    emotionTrail: editEmotionTrail,
+    locks: [...locks.entries()],
+  } : null);
+  if (!source) return;
+  const emotion = EMOTIONS.find((item) => item.id === id);
+  const result = applyEmotion(source, id);
+  if (!result.changed) {
+    $('emotionMsg').textContent = `${emotion.label} ist schon so weit wie möglich.`;
+    renderEmotions();
+    return;
+  }
+  if (discovery) {
+    hearSource = 'edit';
+    applyDiscoveryEmotion(result.take);
+  } else applyEmotionTake(result.take);
+  $('emotionMsg').textContent = `${emotion.label} · Stufe ${result.level}. Der Wechsel kommt beim nächsten Akkord.`;
+  hearEmotionSoon(result.take);
+}
+
+function applyDiscoveryEmotion(next) {
+  const index = throws.indexOf(discovery);
+  discovery = rememberStart({ ...next, start: discovery?.start || next.start });
+  if (index >= 0) throws[index] = discovery;
+  if (!playing) {
+    discoveryView = ABCJS.renderAbc('previewPaper', discovery.abc, { responsive: 'resize', add_classes: true })[0];
+    playView = discoveryView;
+  }
+  renderDiscovery(discovery, !!variants.length);
+  renderTiles(discovery);
+  refreshScore();
+  renderEmotions();
+  refreshDiscoveryBriefs();
+  syncExport();
+  syncPlaybar();
+  queueSave();
+}
+
+function applyEmotionTake(next) {
+  editEmotions = next.emotions || {};
+  editEmotionSkip = next.emotionSkip || {};
+  editEmotionTrail = next.emotionTrail || [];
+  variants[current].bars = next.bars.map((bar) => cloneBar(bar));
+  if (next.movement) $('pat').value = next.movement;
+  if (next.groove) restoreGroove(next.groove);
+  hearSource = 'edit';
+  $('abc').value = next.abc;
+  renderTiles(variants[current]);
+  renderEditScore();
+  refreshBriefs();
+  syncPlaybar();
+  renderEmotions();
+  queueSave();
+}
+
+function undoEmotionStep(id) {
+  const source = discovery || (variants[current] ? {
+    ...captureWorkbench(),
+    bars: variants[current].bars,
+    groove,
+    emotions: editEmotions,
+    emotionSkip: editEmotionSkip,
+    emotionTrail: editEmotionTrail,
+    locks: [...locks.entries()],
+  } : null);
+  if (!source) return;
+  const emotion = EMOTIONS.find((item) => item.id === id);
+  const result = undoEmotion(source, id);
+  if (!result.changed) return;
+  if (discovery) {
+    hearSource = 'edit';
+    applyDiscoveryEmotion(result.take);
+  } else applyEmotionTake(result.take);
+  $('emotionMsg').textContent = `${emotion.label} zurückgenommen. Ein neuer Klick kann eine andere Variante bringen.`;
+  hearEmotionSoon(result.take);
+}
+
+async function hearNow(item) {
+  if (!item?.abc) return;
+  const score = ABCJS.renderAbc('previewPaper', item.abc, { responsive: 'resize', add_classes: true })[0];
+  if (discovery) discoveryView = score;
+  else view = score;
+  playView = score;
+  if (!playing || audioTarget !== 'play' || hearSource !== 'edit') return;
+  const request = ++audioRequest;
+  clearTimeout(emotionTimer);
+  try {
+    const buf = await getAudio(score, item.abc, item.program);
+    if (request !== audioRequest || !playing) return;
+    const bpm = tempoOf(item);
+    const duration = buf.duration || 0;
+    const offset = offsetAtTempo(heardSeconds(), soundingBpm, bpm, item.bars?.length);
+    playDuration = duration;
+    soundingBpm = bpm;
+    crossfadeTo(buf, offset < duration ? offset : 0);
+    startTiming();
+    startProgress();
+    syncPlaybar();
+  } catch (error) {
+    if (request !== audioRequest) return;
+    $('playerMsg').textContent = 'Die Änderung ist da, konnte aber nicht weitergespielt werden. ' + error.message;
+  }
+}
+
+async function hearEmotionSoon(item) {
+  if (!playing || audioTarget !== 'play' || hearSource !== 'edit') {
+    if (!playing && item?.abc) {
+      const score = ABCJS.renderAbc('previewPaper', item.abc, { responsive: 'resize', add_classes: true })[0];
+      if (discovery) discoveryView = score;
+      else view = score;
+      playView = score;
+    } else playView = discovery ? discoveryView : view;
+    return;
+  }
+  const request = ++audioRequest;
+  try {
+    const score = ABCJS.renderAbc('previewPaper', item.abc, { responsive: 'resize', add_classes: true })[0];
+    const buf = await getAudio(score, item.abc, item.program);
+    if (request !== audioRequest || !playing) return;
+    const schedule = () => {
+      if (request !== audioRequest || !playing) return;
+      const boundary = nextSwitchAt(heardSeconds(), soundingBpm, item.bars);
+      const wait = Math.max(0, (boundary - heardSeconds()) * 1000);
+      clearTimeout(emotionTimer);
+      emotionTimer = setTimeout(() => {
+        if (request !== audioRequest || !playing) return;
+        const late = heardSeconds() - boundary;
+        const duration = buf.duration || 0;
+        const offset = late > 0.08 ? heardSeconds() % (duration || 1) : boundary % (duration || boundary || 1);
+        playView = score;
+        if (discovery) discoveryView = score;
+        else view = score;
+        playing = true;
+        audioTarget = 'play';
+        playDuration = duration;
+        soundingBpm = tempoOf(item);
+        crossfadeTo(buf, offset < duration ? offset : 0);
+        startTiming();
+        startProgress();
+        syncPlaybar();
+      }, wait);
+    };
+    schedule();
+  } catch (error) {
+    if (request !== audioRequest) return;
+    $('emotionMsg').textContent = 'Die Änderung ist da, konnte aber nicht weitergespielt werden. ' + error.message;
+  }
+}
+
+function grooveSettings() {
+  return {
+    movement: $('pat').value,
+    character: $('grooveChar')?.value || 'zufall',
+    spielweise: $('groovePlay')?.value || 'gemischt',
+    bass: $('grooveBass')?.value || 'familie',
+    lockFigure: $('lockFigure')?.getAttribute('aria-pressed') === 'true',
+    lockBass: $('lockBass')?.getAttribute('aria-pressed') === 'true',
+  };
+}
+
+function rollGroove() {
+  newGroove(grooveSettings());
+}
+
+function setGrooveLock(id, on) {
+  const btn = $(id);
+  if (!btn) return;
+  btn.setAttribute('aria-pressed', on ? 'true' : 'false');
 }
 
 function ensureGroove() {
-  if (!groove) newGroove($('pat').value);
+  if (!groove) rollGroove();
 }
 
-function generate() {
+function generate(mode) {
+  const remix = mode === 'remix';
   try {
-    const parsed = parse($('chords').value);
+    const outgoing = remix ? null : captureWorkbench();
+    const parsed = remix ? original : parse($('chords').value);
     const { chords, truncated, dropped } = clampChords(parsed, MAX_BARS);
-    original = chords;
-    locks = pruneLocks(locks, chords.length);
-    if (truncated) {
-      $('chords').value = chords.map(sym).join(', ');
+    const built = build(chords, $('style').value, +$('mut').value, harmonyOpts());
+    if (remix && variants[0]?.worldId) {
+      const { worldId, name, text } = variants[0];
+      Object.assign(built[0], { worldId, name, text });
     }
-    variants = applyBarLocks(
-      build(original, $('style').value, +$('mut').value, {
-        trickFamilies: optionalSelectIds($('tricks')),
-      }),
-      locks,
-    );
+    locks = pruneLocks(locks, chords.length);
+    variants = applyBarLocks(built, locks);
+    original = chords;
+    if (!remix) {
+      sourceText = truncated ? chords.map(sym).join(', ') : $('chords').value.trim();
+      $('chords').value = sourceText;
+      editBpm = draftBpm;
+    }
     ensureGroove();
-    const sel = $('variant');
-    sel.replaceChildren(
-      ...variants.map((v, i) => {
-        const opt = document.createElement('option');
-        opt.value = String(i);
-        opt.textContent = v.name;
-        return opt;
-      }),
-    );
-    sel.disabled = false;
-    show(Math.min(current || 1, variants.length - 1));
+    formState = null;
+    focusBar = -1;
+    fillVariantSelect();
+    show(remix ? current || 1 : 0);
+    if (!remix) {
+      points.begin(captureWorkbench(), outgoing);
+      enterWorkbench();
+    }
+    rememberThrow();
+    renderFormSections();
     return truncated
       ? `Auf ${MAX_BARS} Takte gekürzt (${dropped} verworfen).`
       : true;
   } catch (e) {
-    clearDownstream();
-    $('msg').textContent = e.message;
+    $(mode === 'sequence' ? 'draftMsg' : 'msg').textContent = e.message;
     return false;
   }
 }
@@ -453,14 +1694,35 @@ function requireVariants(action) {
 }
 
 function liveExportItem() {
+  if (discovery?.abc) {
+    refreshDiscoveryBriefs();
+    return {
+      id: 'live',
+      name: discovery.name,
+      abc: discovery.abc,
+      program: discovery.program,
+      bpm: tempoOf(discovery),
+      selected: false,
+      bars: discovery.bars,
+      style: discovery.style,
+      mut: discovery.mut,
+      bassProgram: discovery.bassProgram,
+      lage: discovery.lage,
+      movement: discovery.movement,
+      groove: discovery.groove,
+      briefText: discovery.briefText,
+      ideaText: discovery.ideaText,
+    };
+  }
   if (!variants[current] || !$('abc').value.trim()) return null;
   return {
     id: 'live',
     name: variants[current].name,
     abc: $('abc').value,
     program: $('prog').value,
-    bpm: +$('bpm').value || 72,
+    bpm: editBpm,
     selected: false,
+    ...liveBriefs,
   };
 }
 
@@ -470,7 +1732,7 @@ function currentExportTargets() {
 
 function requireExport(action) {
   if (currentExportTargets().length) return true;
-  $('xmsg').textContent = `Zuerst Varianten erzeugen oder merken — dann ${action}.`;
+  $('xmsg').textContent = `Zuerst eine Idee bearbeiten oder auswählen — dann ${action}.`;
   return false;
 }
 
@@ -492,11 +1754,19 @@ function renderKeeperView(item) {
 function renderKeeperList() {
   const box = $('keeperList');
   if (!box) return;
+  const ideasLabel = `Meine Ideen (${keepers.length})`;
+  $('openKeepers').textContent = ideasLabel;
+  if ($('openKeepersBar')) $('openKeepersBar').textContent = ideasLabel;
+  $('keeperMore').hidden = !keepers.length && !throws.length;
+  $('keeperHint').hidden = !keepers.length;
+  $('compareTools').hidden = keepers.length < 2;
+  syncCompareUi();
+  syncExport();
   if (!keepers.length) {
     box.replaceChildren();
     const empty = document.createElement('p');
     empty.className = 'keeper-empty';
-    empty.textContent = 'Noch nichts gemerkt.';
+    empty.textContent = 'Hier findest du alle Ideen, die du mit dem Herz speicherst.';
     box.append(empty);
     return;
   }
@@ -504,59 +1774,119 @@ function renderKeeperList() {
     ...keepers.map((item) => {
       const row = document.createElement('div');
       row.className = 'keeper-row';
-      const lab = document.createElement('label');
+      const lab = document.createElement('div');
+      lab.className = 'keeper-fields';
+      const title = document.createElement('strong');
+      title.className = 'keeper-title';
+      title.textContent = item.name;
       const cb = document.createElement('input');
       cb.type = 'checkbox';
       cb.checked = !!item.selected;
       cb.setAttribute('aria-label', 'Export: ' + keeperLabel(item));
       cb.addEventListener('change', () => {
         keepers = setSelected(keepers, item.id, cb.checked);
+        syncExport();
+        saveStore();
       });
-      const txt = document.createElement('span');
-      txt.textContent = keeperLabel(item);
-      lab.append(cb, txt);
+      const name = document.createElement('input');
+      name.type = 'text';
+      name.className = 'keeper-name';
+      name.value = item.name;
+      name.maxLength = 64;
+      name.setAttribute('aria-label', 'Name der gespeicherten Idee');
+      name.addEventListener('change', () => {
+        keepers = renameKeeper(keepers, item.id, name.value);
+        saveStore();
+        const renamed = keepers.find(k => k.id === item.id);
+        name.value = renamed.name;
+        title.textContent = renamed.name;
+        cb.setAttribute('aria-label', 'Export: ' + keeperLabel(renamed));
+        load.setAttribute('aria-label', `${renamed.name} bearbeiten`);
+        syncKeeperPlayButtons();
+        syncExport();
+      });
+      const meta = document.createElement('span');
+      meta.className = 'keeper-meta';
+      meta.textContent = keeperLabel(item).replace(item.name + ' · ', '');
+      lab.append(title, cb, name, meta);
+      const load = document.createElement('button');
+      load.type = 'button';
+      load.textContent = 'Bearbeiten';
+      load.setAttribute('aria-label', `${item.name} bearbeiten`);
+      load.addEventListener('click', event => editIdea(keepers.find(k => k.id === item.id), event));
+      const btnA = document.createElement('button');
+      btnA.type = 'button';
+      btnA.textContent = 'A';
+      btnA.setAttribute('aria-pressed', item.compare === 'a' ? 'true' : 'false');
+      btnA.addEventListener('click', () => {
+        keepers = assignCompare(keepers, item.id, item.compare === 'a' ? null : 'a');
+        saveStore();
+        renderKeeperList();
+      });
+      const btnB = document.createElement('button');
+      btnB.type = 'button';
+      btnB.textContent = 'B';
+      btnB.setAttribute('aria-pressed', item.compare === 'b' ? 'true' : 'false');
+      btnB.addEventListener('click', () => {
+        keepers = assignCompare(keepers, item.id, item.compare === 'b' ? null : 'b');
+        saveStore();
+        renderKeeperList();
+      });
       const play = document.createElement('button');
       play.type = 'button';
       play.className = 'player-btn play keeper-play';
       play.dataset.id = item.id;
-      play.setAttribute('aria-label', 'Gemerkt abspielen');
+      play.setAttribute('aria-label', `${item.name} abspielen`);
       play.title = 'Abspielen';
       play.setAttribute('aria-pressed', 'false');
       play.innerHTML = keeperPlayIcon(false);
-      play.addEventListener('click', () => playKeeper(item));
+      play.addEventListener('click', () => playKeeper(keepers.find(k => k.id === item.id)));
       const drop = document.createElement('button');
       drop.type = 'button';
-      drop.textContent = '×';
-      drop.setAttribute('aria-label', 'Aus Merkliste entfernen');
+      drop.className = 'keeper-extra';
+      drop.textContent = 'Entfernen';
+      drop.setAttribute('aria-label', 'Aus „Meine Ideen“ entfernen');
       drop.title = 'Entfernen';
       drop.addEventListener('click', () => {
         if (keeperPlayingId === item.id) stop();
         keepers = removeKeeper(keepers, item.id);
+        $('playerMsg').textContent = '';
+        saveStore();
         renderKeeperList();
       });
-      row.append(lab, play, drop);
+      row.append(lab, play, load);
+      btnA.className = btnB.className = 'keeper-extra';
+      if (keepers.length >= 2) row.append(btnA, btnB);
+      row.append(drop);
       return row;
     }),
   );
   syncKeeperPlayButtons();
 }
 
-async function playKeeper(item) {
-  if (keeperPlayingId === item.id) {
+function comparePair() {
+  return {
+    a: keepers.find((k) => k.compare === 'a') || null,
+    b: keepers.find((k) => k.compare === 'b') || null,
+  };
+}
+
+function syncCompareUi() {
+  const { a, b } = comparePair();
+  const btn = $('compareAB');
+  if (btn) btn.disabled = !(a && b);
+  const merge = $('mergeKeepers');
+  if (merge) merge.disabled = !(a && b);
+}
+
+function playKeeper(item, { keepOffset = false } = {}) {
+  if (keeperPlayingId === item.id && !keepOffset) {
     stop();
     $('hear').textContent = '';
     return;
   }
-  stop();
-  const kView = renderKeeperView(item);
-  await withMsg('Gemerkt hören …', async () => {
-    const buf = await getAudio(kView, item.abc, item.program);
-    playing = true;
-    keeperPlayingId = item.id;
-    startBuffer(buf);
-    syncKeeperPlayButtons();
-    return hint();
-  });
+  const offset = keepOffset ? offsetAtTempo(heardSeconds(), soundingBpm, tempoOf(item), item.bars?.length) : 0;
+  return audition('keeper', item, offset);
 }
 
 async function wavBlobFor(item) {
@@ -646,11 +1976,11 @@ async function saveExportFiles(files) {
 }
 
 async function withMsg(text, fn) {
-  $('hear').textContent = text;
+  $('xmsg').textContent = text;
   try {
-    $('hear').textContent = (await fn()) || '';
+    $('xmsg').textContent = (await fn()) || '';
   } catch (e) {
-    $('hear').textContent = 'Audio oder Export fehlgeschlagen. ' + (e.message || '');
+    $('xmsg').textContent = 'Export fehlgeschlagen. ' + (e.message || '');
   }
 }
 
@@ -683,6 +2013,8 @@ function setupPaletteModal() {
   let draft = [];
   let selected = null;
   let paletteSynth = null;
+  let previewRequest = 0;
+  const parseDraft = text => withSpelling(text, () => parse(text));
 
   const rootSel = $('paletteRoot');
   const scaleSel = $('paletteScale');
@@ -721,7 +2053,9 @@ function setupPaletteModal() {
   };
 
   const stopPalettePreview = () => {
+    previewRequest++;
     try {
+      if (paletteSynth) paletteSynth.onended = null;
       paletteSynth?.stop();
     } catch {
       /* ignore */
@@ -729,19 +2063,42 @@ function setupPaletteModal() {
     paletteSynth = null;
   };
 
-  const previewSymbol = async (symbol) => {
+  const lastContextChord = () => {
+    const tokens = draft.length
+      ? draft
+      : String($('chords').value || '')
+          .split(/[,|\n]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+    if (!tokens.length) {
+      try {
+        return parseDraft(rootSel.value)[0];
+      } catch {
+        return parseDraft('C')[0];
+      }
+    }
+    try {
+      const bar = parseDraft(tokens[tokens.length - 1]);
+      return bar[bar.length - 1];
+    } catch {
+      return parseDraft(rootSel.value)[0];
+    }
+  };
+
+  const previewSymbol = async (symbol, fromChord) => {
     stop();
     stopPalettePreview();
-    const bar = parse(symbol);
-    const bpm = +$('bpm').value || 72;
-    const program = $('prog').value;
-    const abc = chordPreviewABC(bar, { bpm, program });
+    const request = previewRequest;
+    const bar = fromChord ? [fromChord, parseDraft(symbol)[0]] : parseDraft(symbol);
+    const klang = { bpm: draftBpm, program: '0' };
+    const abc = chordPreviewABC(bar, klang);
     const paper = $('palettePreviewPaper');
     paper.replaceChildren();
     const view = ABCJS.renderAbc(paper, abc, { add_classes: true })[0];
     msg.textContent = symbol + ' …';
     try {
-      const buf = await getAudio(view, abc, program);
+      const buf = await getAudio(view, abc, klang.program);
+      if (request !== previewRequest) return;
       paletteSynth = ctx.createBufferSource();
       paletteSynth.buffer = buf;
       paletteSynth.connect(ctx.destination);
@@ -781,9 +2138,36 @@ function setupPaletteModal() {
       }),
     );
     syncDraftUi();
+    renderSuggest();
+  };
+
+  const renderSuggest = () => {
+    const wrap = $('paletteSuggest');
+    const row = $('paletteSuggestRow');
+    if (!wrap || !row) return;
+    const prev = lastContextChord();
+    const items = suggestNext({ prev, rootId: rootSel.value, scaleId: scaleSel.value });
+    wrap.hidden = false;
+    row.replaceChildren(
+      ...items.map((item) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        const kind = document.createElement('span');
+        kind.textContent = item.label;
+        btn.append(kind, document.createTextNode(item.symbol));
+        btn.title = item.label + ': ' + sym(prev) + ' → ' + item.symbol;
+        btn.addEventListener('click', () => {
+          selected = item.symbol;
+          syncDraftUi();
+          previewSymbol(item.symbol, prev);
+        });
+        return btn;
+      }),
+    );
   };
 
   const open = () => {
+    stop();
     selected = null;
     msg.textContent = '';
     renderGrid();
@@ -798,6 +2182,7 @@ function setupPaletteModal() {
 
   $('paletteOpen').onclick = open;
   $('paletteDialogClose').onclick = close;
+  dlg.addEventListener('cancel', stopPalettePreview);
   dlg.addEventListener('click', (e) => {
     if (e.target === dlg) close();
   });
@@ -806,25 +2191,26 @@ function setupPaletteModal() {
       selected = null;
       msg.textContent = '';
       renderGrid();
+      renderSuggest();
     };
   });
   btnAppend.onclick = () => {
     if (!selected) return;
     draft = appendDraft(draft, selected);
     syncDraftUi();
+    renderSuggest();
     msg.textContent = selected + ' angehängt.';
   };
   btnClear.onclick = () => {
     draft = [];
     syncDraftUi();
+    renderSuggest();
     msg.textContent = 'Entwurf geleert.';
   };
   btnToField.onclick = () => {
     if (!draft.length) return;
     const text = draftToFieldText(draft);
-    $('chords').value = text;
-    clearDownstream(true);
-    $('msg').textContent = 'Palette → Folge im Feld — jetzt Varianten erzeugen.';
+    prepareDraft(text, draftBpm, 'Folge aus der Skala übernommen.');
     close();
   };
 
@@ -894,10 +2280,450 @@ function setupLegalAndApps() {
   });
 }
 
-export function init() {
+function openArea(area) {
+  if (audioTarget === 'previewDraft' || audioTarget === 'keeper') stop();
+  $('discovery').hidden = !discovery || !!area;
+  $('welcome').hidden = !!area || !!discovery || !!variants.length;
+  $('worlds').hidden = !!area || !!discovery || !!variants.length;
+  $('changeWorld').hidden = !!area || (!discovery && !variants.length);
+  $('changeWorld').setAttribute('aria-expanded', 'false');
+  $('workbench').hidden = !discovery && !variants.length;
+  $('emotionPanel').hidden = !discovery && !variants.length;
+  if ($('chordGrid')) $('chordGrid').hidden = !discovery && !variants.length;
+  if ($('scoreToggle')) $('scoreToggle').hidden = !discovery && !variants.length;
+  $('paper').hidden = $('workbench').hidden || $('scoreToggle').getAttribute('aria-expanded') !== 'true';
+  for (const [id, trigger] of [['composer', 'editSequence']]) {
+    $(id).hidden = area !== id;
+    $(trigger).setAttribute('aria-expanded', String(area === id));
+  }
+  $('all').classList.toggle('main', !area && !variants.length && !discovery);
+  syncExport();
+  syncPlaybar();
+  $('msg').textContent = '';
+  if (area === 'composer') updateComposerHint();
+}
+
+function updateComposerHint() {
+  const base = variants.length
+    ? 'Erst „Folge übernehmen“ setzt einen neuen Ausgangspunkt.'
+    : 'Würfle eine Folge, tippe Akkorde ein oder nutze Skala und MIDI. Die Vorschau spielt Piano.';
+  $('composerHint').textContent = base + (locks.size ? ` Gesperrte Takte bleiben erhalten (${locks.size}).` : '');
+}
+
+function prepareDraft(text, bpm, message) {
+  if (audioTarget === 'previewDraft') stop();
+  if ($('chords').value.trim()) {
+    previousDraft = { text: $('chords').value, bpm: draftBpm };
+    $('undoDraft').hidden = false;
+  }
+  $('chords').value = text;
+  draftBpm = Math.max(40, Math.min(200, Math.round(+bpm || 72)));
+  $('draftMsg').textContent = message;
+}
+
+function selectTool(tab) {
+  for (const button of document.querySelectorAll('.tools [role=tab]')) {
+    const active = button === tab;
+    button.setAttribute('aria-selected', String(active));
+    button.tabIndex = active ? 0 : -1;
+    $(button.getAttribute('aria-controls')).hidden = !active;
+  }
+}
+
+function enterWorkbench(fromDiscovery = false) {
+  openArea(null);
+  hearSource = 'edit';
+  if (!fromDiscovery) {
+    playBar = 1;
+    $('playProgress').style.width = '0%';
+  }
+  $('previousTake').hidden = true;
+  draftBpm = editBpm;
+  $('draftMsg').textContent = '';
+  $('formMsg').textContent = '';
+  $('lastThrows').value = '';
+  $('tiles').scrollTop = 0;
+  selectTool($('tabSound'));
+  syncExport();
+  syncPlaybar();
+  $('play').focus({ preventScroll: true });
+  if (fromDiscovery && playing) highlightTile(playBar - 1);
+  if (fromDiscovery) revealWorkbench();
+}
+
+function revealWorkbench() {
+  if ($('fineTune')) $('fineTune').open = true;
+  if ($('emotionPanel')?.getBoundingClientRect().bottom > $('playbar').getBoundingClientRect().top) {
+    $('emotionPanel').scrollIntoView({ block: 'start' });
+  }
+}
+
+function showDiscovery(take) {
+  const index = throws.indexOf(take);
+  discovery = rememberStart(take);
+  if (index >= 0) throws[index] = discovery;
+  $('previousIdea').hidden = !previousDiscovery(throws, discovery);
+  discoveryView = ABCJS.renderAbc('previewPaper', discovery.abc, { responsive: 'resize', add_classes: true })[0];
+  hearSource = 'edit';
+  locks = new Map((discovery.locks || []).map(([i, bar]) => [+i, cloneBar(bar)]));
+  if (discovery.program) $('prog').value = String(discovery.program);
+  if ($('bassProg') && discovery.bassProgram) $('bassProg').value = String(discovery.bassProgram);
+  if ($('lage') && discovery.lage) $('lage').value = discovery.lage;
+  if (discovery.movement) $('pat').value = discovery.movement;
+  if (discovery.groove) restoreGroove(discovery.groove);
+  editBpm = tempoOf(discovery);
+  openArea(null);
+  renderDiscovery(discovery, !!variants.length);
+  renderTiles(discovery);
+  refreshScore();
+  renderEmotions();
+  refreshDiscoveryBriefs(true);
+  syncExport();
+  syncPlaybar();
+}
+
+// Reviewing a previous idea must not reorder history or consume a new number.
+function previewWorld(take, autoplay = true) {
+  const seamless = autoplay && playing && !!discovery && audioTarget === 'play';
+  if (seamless) {
+    followDiscovery(take);
+    return;
+  }
+  stop();
+  if (!throws.includes(take)) {
+    throws = pushThrow(throws, take);
+    take = throws[0];
+    renderThrows();
+  }
+  showDiscovery(take);
+  if (autoplay) queueSave();
+  playBar = 1;
+  $('playProgress').style.width = '0%';
+  $('playerMsg').textContent = '';
+  if (!autoplay) return;
+  playSelected();
+  $('discovery').scrollIntoView({ block: 'nearest' });
+}
+
+async function followDiscovery(take) {
+  const request = ++audioRequest;
+  clearTimeout(emotionTimer);
+  clearTimeout(switchTimer);
+  $('playerMsg').textContent = 'Die nächste Idee kommt beim nächsten Akkord.';
+  try {
+    const score = ABCJS.renderAbc('previewPaper', take.abc, { responsive: 'resize', add_classes: true })[0];
+    const buf = await getAudio(score, take.abc, take.program);
+    if (request !== audioRequest || !playing || !discovery) return;
+    const boundary = nextSwitchAt(heardSeconds(), soundingBpm, discovery.bars);
+    const wait = Math.max(0, (boundary - heardSeconds()) * 1000);
+    switchTimer = setTimeout(() => {
+      if (request !== audioRequest || !playing) return;
+      const bpm = tempoOf(take);
+      const duration = buf.duration || 0;
+      const late = heardSeconds() - boundary;
+      const musical = late > 0.08 ? heardSeconds() : boundary;
+      const offset = offsetAtTempo(musical, soundingBpm, bpm, take.bars?.length);
+      if (!throws.includes(take)) {
+        throws = pushThrow(throws, take);
+        take = throws[0];
+        renderThrows();
+      }
+      showDiscovery(take);
+      queueSave();
+      playView = score;
+      playDuration = duration;
+      soundingBpm = bpm;
+      $('playerMsg').textContent = '';
+      crossfadeTo(buf, offset < duration ? offset : 0);
+      startTiming();
+      startProgress();
+      syncPlaybar();
+    }, wait);
+  } catch (error) {
+    if (request !== audioRequest) return;
+    $('playerMsg').textContent = 'Die nächste Idee konnte nicht vorbereitet werden. ' + error.message;
+  }
+}
+
+function leaveDiscovery() {
+  if (!discovery) return;
+  stop();
+  discovery = discoveryView = null;
+  playBar = 1;
+  $('playProgress').style.width = '0%';
+  $('playerMsg').textContent = '';
+  renderDiscovery(null, !!variants.length);
+  syncExport();
+  syncPlaybar();
+  queueSave();
+}
+
+function setupWorlds() {
+  function startWorld(id) {
+    previewWorld(rollWorld(id, {
+      nameFor: world => nextIdeaName(currentSession, world, keepers),
+      previousId: discovery?.variants[0].worldId ?? variants[0]?.worldId,
+      previous: discovery?.original ?? original,
+      lastByWorld: rememberWorlds(discovery ? [discovery, ...throws] : throws),
+    }));
+  }
+
+  setupWorldChoices(startWorld);
+  renderDiscovery(discovery, !!variants.length);
+  $('changeWorld').onclick = () => {
+    // Visible worlds already offer the choice, so the switch button steps aside.
+    $('worlds').hidden = false;
+    $('changeWorld').hidden = true;
+    $('worlds').scrollIntoView({ block: 'nearest' });
+    $('changeWorld').setAttribute('aria-expanded', 'true');
+    $('all').focus({ preventScroll: true });
+  };
+  $('previousIdea').onclick = () => {
+    const previous = previousDiscovery(throws, discovery);
+    if (previous) previewWorld(previous);
+  };
+  $('anotherWorld').onclick = () => startWorld(discovery.variants[0].worldId);
+  $('backToEdit').onclick = () => {
+    leaveDiscovery();
+    openArea(null);
+    $('play').focus({ preventScroll: true });
+    revealWorkbench();
+  };
+}
+
+function editIdea(item, event) {
+  if (!item) return;
+  // On mobile the next tap could otherwise land on a playbar control that just appeared.
+  $('playbar').addEventListener('click', next => {
+    if (!repeatsEditTap(event, next)) return;
+    next.preventDefault();
+    next.stopPropagation();
+  }, { capture: true, once: true });
+  if ($('keeperDialog')?.open) $('keeperDialog').close();
+  if (discovery && (item === discovery || item.abc === discovery.abc)) {
+    revealWorkbench();
+    return;
+  }
+  if (item.chordsText) prepareDraft(item.chordsText, item.bpm, '');
+  restoreWorkbench(item);
+  revealWorkbench();
+}
+
+function setupWorkbench() {
+  const menu = $('appMenu');
+  document.addEventListener('click', event => {
+    if (!menu.contains(event.target) || event.target.closest('button')) menu.open = false;
+  });
+  menu.onkeydown = event => {
+    if (event.key === 'Escape') {
+      menu.open = false;
+      menu.querySelector('summary').focus();
+    }
+  };
+  renderEmotions();
+  $('editKeeper').onclick = event => editIdea(keepers.find(k => k.id === keeperPlayingId), event);
+  $('stopKeeper').onclick = stop;
+  $('closeComposer').onclick = () => openArea(null);
+  $('keeperMore').onclick = () => {
+    const expand = $('keeperExtras').hidden;
+    $('keeperExtras').hidden = !expand;
+    $('keeperMore').setAttribute('aria-expanded', String(expand));
+    $('keeperMore').textContent = expand ? 'Weniger' : 'Mehr';
+    syncExport();
+  };
+  const openIdeas = () => {
+    $('keeperExtras').hidden = true;
+    $('keeperMore').setAttribute('aria-expanded', 'false');
+    $('keeperMore').textContent = 'Mehr';
+    $('keeperMsg').textContent = '';
+    $('keeperDialog').showModal();
+    syncExport();
+  };
+  $('openKeepers').onclick = openIdeas;
+  $('openKeepersBar').onclick = openIdeas;
+  $('keeperDialogClose').onclick = () => $('keeperDialog').close();
+  $('keeperDialog').addEventListener('click', (event) => {
+    if (event.target === $('keeperDialog')) $('keeperDialog').close();
+  });
+  $('keeperDialog').addEventListener('close', () => syncExport());
+  $('undoDraft').onclick = () => {
+    if (previousDraft) prepareDraft(previousDraft.text, previousDraft.bpm, 'Vorige Folge zurückgeholt.');
+  };
+  const tabs = [...document.querySelectorAll('.tools [role=tab]')];
+  tabs.forEach((tab, i) => {
+    tab.onclick = () => selectTool(tab);
+    tab.onkeydown = e => {
+      const index = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: tabs.length - 1 }[e.key];
+      if (index == null) return;
+      e.preventDefault();
+      const next = tabs[(index + tabs.length) % tabs.length];
+      next.focus();
+      selectTool(next);
+    };
+  });
+  $('scoreToggle').onclick = () => {
+    $('paper').hidden = !$('paper').hidden;
+    $('scoreToggle').setAttribute('aria-expanded', String(!$('paper').hidden));
+    $('scoreToggle').textContent = $('paper').hidden ? 'Notenblatt anzeigen' : 'Notenblatt ausblenden';
+    refreshScore();
+    followVisibleScore();
+  };
+  $('chords').oninput = () => {
+    if (audioTarget === 'previewDraft') stop();
+    $('draftMsg').textContent = '';
+  };
+  $('previewDraft').onclick = () => {
+    if (audioTarget === 'previewDraft') return stop();
+    try {
+      const { abc, truncated } = draftPreview($('chords').value, draftBpm, locks);
+      $('draftMsg').textContent = truncated ? `Vorschau der ersten ${MAX_BARS} Takte.` : '';
+      audition('previewDraft', { abc, program: '0', name: 'Piano · Vorhören' });
+    } catch (e) {
+      $('draftMsg').textContent = e.message;
+    }
+  };
+  $('hearOrigin').onclick = () => setHearSource('origin');
+  $('hearEdit').onclick = () => setHearSource('edit');
+  $('rewind').onclick = () => {
+    stop();
+    playBar = 1;
+    if ($('playProgress')) $('playProgress').style.width = '0%';
+    if (discovery || variants[current]) highlightTile(0);
+    syncPlaybar();
+  };
+  $('restoreStart').onclick = () => {
+    const edit = captureWorkbench();
+    const start = points.start();
+    if (!edit || !start) return;
+    // A double click on restore must never overwrite the way back.
+    const comparable = ({ id, origin, selected, compare, name, ...state }) => JSON.stringify(state);
+    if (comparable(edit) === comparable(start)) {
+      $('playerMsg').textContent = 'Du bist bereits beim Original.';
+      return;
+    }
+    rememberThrow(edit);
+    restoreWorkbench(points.restoreStart(edit), false);
+    $('playerMsg').textContent = 'Original geladen. Unter Feinabstimmung bringt „Bearbeitung zurückholen“ deine Fassung zurück.';
+  };
+  $('previousTake').onclick = () => {
+    const previous = points.swap(captureWorkbench());
+    if (!previous) return;
+    restoreWorkbench(previous, false);
+    $('playerMsg').textContent = 'Bearbeitung zurückgeholt. Erneut klicken zum Wechseln.';
+    revealWorkbench();
+  };
+}
+
+function setupSessions() {
+  $('sessionOpen').onclick = () => {
+    renderSessionList();
+    syncSessionChrome();
+    $('sessionRenameRow').hidden = true;
+    $('sessionMsg').textContent = '';
+    $('sessionModal').showModal();
+  };
+  $('sessionClose').onclick = () => $('sessionModal').close();
+  $('sessionModal').addEventListener('click', (e) => {
+    if (e.target === $('sessionModal')) $('sessionModal').close();
+  });
+  $('sessionContinue').onclick = async () => {
+    await persistSession();
+    $('sessionMsg').textContent = 'Aktuelle Session bleibt geöffnet.';
+    $('sessionModal').close();
+  };
+  $('sessionNew').onclick = async () => {
+    await persistSession();
+    const next = createSession();
+    await sessionStore.put(next);
+    await openSession(next.id);
+    $('sessionMsg').textContent = 'Neue Session. Die vorige bleibt gespeichert.';
+  };
+  $('sessionRename').onclick = () => {
+    $('sessionRenameRow').hidden = false;
+    $('sessionRenameInput').value = currentSession?.name || '';
+    $('sessionRenameInput').focus();
+  };
+  $('sessionRenameInput').onchange = async () => {
+    const lib = renameSession(
+      { version: 1, activeId: currentSession.id, sessions: [currentSession] },
+      currentSession.id,
+      $('sessionRenameInput').value,
+    );
+    currentSession = lib.sessions.find((s) => s.id === currentSession.id);
+    await persistSession();
+    renderSessionList();
+    $('sessionRenameRow').hidden = true;
+    $('sessionMsg').textContent = 'Session umbenannt.';
+  };
+  $('sessionDiscard').onclick = async () => {
+    if (!window.confirm('Diese Session leeren? Gespeicherte Ideen und Bearbeitung gehen ohne Datei-Backup verloren.')) return;
+    currentSession.favoriteWorlds = [];
+    currentSession.ideaNumbers = {};
+    keepers = [];
+    throws = [];
+    clearWorkbench();
+    await persistSession();
+    renderKeeperList();
+    renderThrows();
+    $('sessionMsg').textContent = 'Session geleert.';
+  };
+  $('sessionExport').onclick = async () => {
+    await persistSession();
+    await markBackup();
+    downloadBlob(new Blob([serializeSessionFile(currentSession)], { type: 'application/json' }), sessionFileName(currentSession));
+    $('sessionMsg').textContent = 'Session als Datei gesichert.';
+  };
+  $('sessionExportAll').onclick = async () => {
+    await persistSession();
+    const files = sessions.map((session) => ({
+      name: sessionFileName(session),
+      data: serializeSessionFile(session),
+    }));
+    downloadBlob(zipStore(files), 'akkord-alchemist-sessions.zip');
+    const at = new Date().toISOString();
+    for (const session of sessions) {
+      await sessionStore.put({ ...session, backedUpAt: at });
+    }
+    currentSession = await sessionStore.get(currentSession.id);
+    sessions = await sessionStore.list();
+    syncSessionChrome();
+    $('sessionMsg').textContent = 'Alle Sessions als ZIP gesichert.';
+  };
+  $('sessionImport').onclick = () => $('sessionFile').click();
+  $('sessionFile').onchange = async () => {
+    const file = $('sessionFile').files?.[0];
+    $('sessionFile').value = '';
+    if (!file) return;
+    try {
+      const parsed = parseSessionFile(await file.text());
+      if (!parsed) {
+        $('sessionMsg').textContent = 'Datei ist keine Session.';
+        return;
+      }
+      await persistSession();
+      const exists = sessions.some((s) => s.id === parsed.id);
+      if (exists && !window.confirm('Eine Session mit derselben Kennung ist schon da. Ersetzen?')) {
+        parsed.id = createSession().id;
+      }
+      parsed.backedUpAt = parsed.backedUpAt || new Date().toISOString();
+      await sessionStore.put(parsed);
+      await openSession(parsed.id);
+      $('sessionMsg').textContent = 'Session geladen.';
+    } catch (e) {
+      $('sessionMsg').textContent = e.message || 'Session konnte nicht geladen werden.';
+    }
+  };
+}
+
+export async function init() {
+  setupWorkbench();
   setupIntroModal();
   setupPaletteModal();
   setupLegalAndApps();
+  setupSessions();
+  window.addEventListener('pagehide', () => {
+    persistSession();
+  });
   $('pool').replaceChildren(
     ...poolOptions().map((o) => {
       const opt = document.createElement('option');
@@ -906,8 +2732,13 @@ export function init() {
       return opt;
     }),
   );
+  fillSelect($('rollRoot'), [{ id: '', label: 'Zufall' }, ...ROOT_OPTIONS], { empty: false });
   fillSelect($('bias'), BIAS_OPTIONS);
   fillSelect($('tricks'), TRICK_FAMILIES);
+  fillSelect($('grooveChar'), CHARACTERS, { empty: false });
+  fillSelect($('groovePlay'), SPIELWEISEN, { empty: false });
+  fillSelect($('grooveBass'), BASS_STYLES, { empty: false });
+  if ($('formId')) fillSelect($('formId'), FORM_CATALOG, { empty: false });
 
   $('midiIn').onclick = () => $('midiFile').click();
   $('midiFile').onchange = async () => {
@@ -917,34 +2748,35 @@ export function init() {
     try {
       const buf = new Uint8Array(await file.arrayBuffer());
       const result = chordsFromMidi(buf);
-      $('chords').value = result.text;
-      $('bpm').value = result.bpm;
-      clearDownstream(true);
-      $('msg').textContent =
-        `MIDI: ${result.bars} Takte` +
-        (result.truncated ? ' (gekürzt)' : '') +
-        ' — jetzt Varianten erzeugen.';
+      prepareDraft(result.text, result.bpm, `MIDI: ${result.bars} Takte` + (result.truncated ? ' (gekürzt)' : ''));
     } catch (e) {
-      $('msg').textContent = e.message || 'MIDI nicht lesbar.';
+      $('draftMsg').textContent = e.message || 'MIDI nicht lesbar.';
     }
   };
 
   $('play').onclick = () => {
-    if (!requireVariants('Abspielen') || !view) return;
-    withMsg('Klänge laden …', async () => {
+    if (!discovery && !requireVariants('Abspielen')) return;
+    if (audioTarget === 'play') {
+      const beats = heardSeconds() * soundingBpm / 60;
       stop();
-      const buf = await getAudio(view, $('abc').value, $('prog').value);
-      playing = true;
-      startBuffer(buf);
-      startTiming();
-      return hint();
-    });
+      pausedBeats = beats;
+      if (beats > 0) highlightTile(playBar - 1);
+      return;
+    }
+    const item = selectedPlayItem();
+    if (item) playSelected(offsetAtTempo(pausedBeats, 60, tempoOf(item), activeTake()?.bars.length));
   };
-  $('stop').onclick = stop;
+  $('stop').onclick = () => {
+    stop();
+    playBar = 1;
+    if ($('playProgress')) $('playProgress').style.width = '0%';
+    syncPlaybar();
+  };
   $('loop').onclick = () => {
-    const on = $('loop').getAttribute('aria-pressed') !== 'true';
-    $('loop').setAttribute('aria-pressed', on ? 'true' : 'false');
-    $('loop').title = on ? 'Loop an' : 'Loop';
+    if (discovery) discovery.loop = !discovery.loop;
+    else editLoop = !editLoop;
+    syncPlaybar();
+    queueSave();
   };
   $('wav').onclick = () => {
     if (!requireExport('WAV-Export')) return;
@@ -974,19 +2806,6 @@ export function init() {
       }));
       await saveExportFiles(files);
     });
-  };
-  $('abcsave').onclick = () => {
-    if (!requireExport('ABC-Export')) return;
-    const targets = currentExportTargets();
-    const files = targets.map((item, i) => ({
-      blob: new Blob([String(item.abc || '').trim() + '\n'], { type: 'text/plain;charset=utf-8' }),
-      ext: 'abc',
-      stem: fileStem(item.name, i),
-    }));
-    saveExportFiles(files);
-    $('xmsg').textContent =
-      (files.length > 1 ? 'ABC-ZIP gespeichert.' : 'ABC gespeichert.') +
-      ' ABC ist Quelltext — mit TextEdit öffnen oder in der App unter ABC ansehen.';
   };
   $('pdf').onclick = () => {
     if (!requireExport('PDF')) return;
@@ -1023,36 +2842,66 @@ export function init() {
     print();
   };
   $('remember')?.addEventListener('click', () => {
-    if (!requireVariants('Merken') || !$('abc').value.trim()) {
-      $('keeperMsg').textContent = 'Zuerst Varianten erzeugen — dann merken.';
+    const status = keeperStatus(keepers, selectedPlayItem());
+    if (status === 'empty' || status === 'saved') return;
+    if (status === 'full') {
+      $('playerMsg').textContent = '10 Ideen gespeichert. Unter „Meine Ideen“ Platz schaffen.';
       return;
     }
-    keepers = addKeeper(keepers, {
-      id: String(Date.now()) + '-' + Math.random().toString(16).slice(2, 6),
-      name: variants[current].name,
-      abc: $('abc').value,
-      program: $('prog').value,
-      bpm: +$('bpm').value || 72,
-      selected: false,
-    });
+    const take = discovery
+      ? keepDiscovery(heardDiscovery(discovery, hearSource), takeId())
+      : points.attach(hearSource === 'origin' ? { ...points.start(), id: takeId() } : captureWorkbench());
+    keepers = addKeeper(keepers, take);
+    saveStore();
     renderKeeperList();
-    $('keeperMsg').textContent =
-      keepers.length >= 10 ? 'Gemerkt. Ältester Eintrag ist rausgefallen (max. 10).' : 'Gemerkt.';
+    $('playerMsg').textContent = '';
   });
-  renderKeeperList();
+  $('clearSelection').onclick = () => {
+    keepers = keepers.map(k => ({ ...k, selected: false }));
+    saveStore();
+    renderKeeperList();
+  };
+  for (const id of ['briefText', 'ideaText']) {
+    $(id).oninput = () => {
+      if (currentExportTargets()[0]?.id !== 'live') return;
+      if (discovery) discovery[id] = $(id).value;
+      else liveBriefs[id] = $(id).value;
+      syncHeart();
+      queueSave();
+    };
+  }
   $('briefs').onclick = () => {
-    if (!requireVariants('Briefe')) return; // live draft only
+    const targets = currentExportTargets();
+    if (targets.length === 1 && targets[0].id !== 'live') {
+      syncExport();
+      $('xmsg').textContent = 'Briefe zur gespeicherten Idee.';
+      return;
+    }
+    if (discovery) {
+      refreshDiscoveryBriefs(true);
+      syncExport();
+      $('xmsg').textContent = 'Briefe aktualisiert.';
+      return;
+    }
+    if (!requireVariants('Briefe')) return;
     refreshBriefs();
     $('xmsg').textContent = 'Briefe aktualisiert.';
   };
   $('copyBrief').onclick = () => copyField('briefText', 'Simple Brief', SUNO_URL);
   $('copyIdea').onclick = () => copyField('ideaText', 'Songidee', MASTERMIND_URL);
-  $('abc').oninput = draw;
+  $('abc').oninput = () => {
+    hearSource = 'edit';
+    editBpm = tempoOf({ abc: $('abc').value, bpm: editBpm });
+    if ($('chords').value === sourceText) draftBpm = editBpm;
+    draw();
+    syncExport();
+    queueSave();
+  };
 
   $('go').onclick = () => {
-    const result = generate();
+    const result = generate('sequence');
     if (result === false) return;
-    $('msg').textContent = result === true ? 'Varianten erzeugt.' : result + ' — Varianten erzeugt.';
+    $('msg').textContent = result === true ? '' : result;
   };
 
   $('variant').onchange = () => {
@@ -1060,69 +2909,182 @@ export function init() {
     if (Number.isFinite(i)) show(i);
   };
 
-  ['prog', 'bpm'].forEach((id) =>
-    ($(id).onchange = () => {
-      if (!variants[current]) return;
-      syncScore();
-    }),
-  );
+  $('bpm').oninput = () => {
+    if ($('bpm').disabled) return;
+    if (!discovery && !variants[current]) return;
+    const next = +$('bpm').value;
+    if (next === editBpm) return;
+    const before = discovery ? null : snapshot();
+    editBpm = next;
+    if (discovery) {
+      discovery.bpm = next;
+      discovery.abc = atTempo(discovery.abc, next);
+      discoveryView = ABCJS.renderAbc('previewPaper', discovery.abc, { responsive: 'resize', add_classes: true })[0];
+      const index = throws.indexOf(discovery);
+      if (index >= 0) throws[index] = discovery;
+      refreshScore();
+    } else {
+      if ($('chords').value === sourceText) draftBpm = editBpm;
+      $('abc').value = atTempo($('abc').value, editBpm);
+      renderEditScore();
+    }
+    // Preserve handwritten briefs; regenerate only text still managed by Alchi.
+    const after = discovery ? null : snapshot();
+    if (discovery) refreshDiscoveryBriefs();
+    if (!discovery && liveBriefs.briefText === buildSimpleBrief(before)) liveBriefs.briefText = buildSimpleBrief(after);
+    if (!discovery && liveBriefs.ideaText === buildSongIdeaSeed(before)) liveBriefs.ideaText = buildSongIdeaSeed(after);
+    syncExport();
+    syncPlaybar();
+    queueSave();
+    if (audioTarget === 'play') {
+      clearTimeout(tempoTimer);
+      audioRequest++;
+      tempoTimer = setTimeout(() => playSelected(0, true), 65);
+    }
+  };
+  for (const id of ['prog', 'bassProg', 'lage']) $(id).onchange = () => syncScore(true);
+  ['style', 'mut', 'fuelle', 'treue', 'wechsel', 'tricks'].forEach((id) => {
+    $(id)?.addEventListener('change', () => queueSave());
+  });
 
-  $('pat').onchange = $('regroove').onclick = () => {
-    if (!requireVariants('Groove')) return;
-    newGroove($('pat').value);
-    syncScore();
+  function applyGrooveLive() {
+    if (!discovery && !requireVariants('Groove')) return;
+    rollGroove();
+    if (discovery) {
+      discovery.groove = groove.map((part) => ({ ...part }));
+      discovery.grooveSettings = grooveSettings();
+      discovery.movement = $('pat').value;
+    }
+    syncScore(true);
+  }
+  for (const id of ['pat', 'grooveChar', 'groovePlay', 'grooveBass']) $(id).onchange = applyGrooveLive;
+
+  ['lockFigure', 'lockBass'].forEach((id) => {
+    $(id).onclick = () => {
+      const on = $(id).getAttribute('aria-pressed') !== 'true';
+      setGrooveLock(id, on);
+    };
+  });
+
+  $('holdBpm').onclick = () => {
+    const on = $('holdBpm').getAttribute('aria-pressed') !== 'true';
+    $('holdBpm').setAttribute('aria-pressed', on ? 'true' : 'false');
   };
 
   $('remix').onclick = () => {
     if (!requireVariants('Neu würfeln')) return;
-    const result = generate();
+    const result = generate('remix');
     if (result === false) return;
     $('msg').textContent = result === true ? 'Neu gewürfelt.' : result + ' — neu gewürfelt.';
   };
 
-  $('all').onclick = () => {
-    locks = new Map();
-    ['style', 'mut', 'prog', 'pat', 'pool', 'bias', 'tricks', 'loops'].forEach((id) => {
-      const el = $(id);
-      if (!el?.options?.length) return;
-      el.selectedIndex = Math.floor(Math.random() * el.options.length);
-    });
-    $('len').value = pick(['4', '8', '16', '32']);
-    const loopOn = Math.random() < 0.5;
-    $('loop').setAttribute('aria-pressed', loopOn ? 'true' : 'false');
-    $('loop').title = loopOn ? 'Loop an' : 'Loop';
-    $('dice').onclick();
-    const result = generate();
-    if (result === false) return;
-    newGroove($('pat').value);
-    syncScore();
-    $('msg').textContent =
-      result === true
-        ? 'Alles neu gewürfelt — Varianten bereit.'
-        : result + ' — alles neu gewürfelt.';
+  $('rerollBar').onclick = () => {
+    if (!requireVariants('Takt neu')) return;
+    if (focusBar < 0 || !variants[current]?.bars[focusBar]) {
+      $('tileMsg').textContent = 'Zuerst einen Takt anklicken.';
+      return;
+    }
+    if (locks.has(focusBar)) {
+      $('tileMsg').textContent = 'Gesperrter Takt bleibt. Erst entsperren.';
+      return;
+    }
+    const before = (variants[current].bars[focusBar] || []).map(sym).join(' ');
+    let freshBar = null;
+    for (let n = 0; n < 8; n++) {
+      const fresh = build(original, $('style').value, +$('mut').value, harmonyOpts());
+      const next = fresh[current || 1];
+      const candidate = next?.bars[focusBar];
+      if (!candidate?.length) continue;
+      freshBar = candidate;
+      if (candidate.map(sym).join(' ') !== before) break;
+    }
+    if (!freshBar || freshBar.map(sym).join(' ') === before) {
+      $('tileMsg').textContent = 'Kein anderer Vorschlag. Versuche mehr Mut.';
+      return;
+    }
+    variants = replaceUnlockedBar(variants, current, focusBar, freshBar, locks);
+    show(current);
+    rememberThrow();
+    $('tileMsg').textContent = 'Takt ' + (focusBar + 1) + ' neu gewürfelt.';
   };
 
   let lastRoll = '';
-  $('dice').onclick = () => {
+  function rollDraft(activeLocks) {
     const bars = +$('len').value || 8;
+    const rootId = $('rollRoot')?.value || '';
+    const holdBpm = $('holdBpm')?.getAttribute('aria-pressed') === 'true';
     const roll = rollProgression({
       poolId: $('pool').value,
       bars,
       avoid: lastRoll,
       bias: optionalSelectIds($('bias')),
+      tonicPc: rootId ? pcOf(rootId) : undefined,
+      bpm: holdBpm ? draftBpm : undefined,
     });
-    const rolled = parse(roll.text);
-    locks = pruneLocks(locks, rolled.length);
-    const merged = mergeProgressionWithLocks(rolled, locks);
+    const kept = pruneLocks(activeLocks, bars);
+    const merged = withSpelling(roll.text, () => mergeProgressionWithLocks(parse(roll.text), kept));
     lastRoll = merged.text;
-    $('chords').value = merged.text;
-    $('bpm').value = roll.bpm;
-    clearDownstream(true);
-    const kept = locks.size;
-    $('msg').textContent =
-      roll.label + (kept ? ` · ${kept} gesperrt` : '') + ' — jetzt Varianten erzeugen.';
-  };
+    prepareDraft(merged.text, roll.bpm, roll.label + (kept.size ? ` · ${kept.size} gesperrt` : ''));
+  }
+  $('dice').onclick = () => rollDraft(locks);
 
-  clearDownstream();
-  $('msg').textContent = '';
+  if ($('lastThrows')) {
+    $('lastThrows').onchange = () => {
+      if ($('lastThrows').value === '') return;
+      const i = +$('lastThrows').value;
+      if (!Number.isFinite(i) || !throws[i]) return;
+      if (!throws[i].origin && throws[i].variants?.[0]?.worldId) return previewWorld(throws[i]);
+      restoreWorkbench(throws[i]);
+      $('msg').textContent = 'Wurf wiederhergestellt.';
+    };
+  }
+  renderThrows();
+  renderKeeperList();
+
+  $('compareAB')?.addEventListener('click', () => {
+    const { a, b } = comparePair();
+    if (!a || !b) {
+      $('keeperMsg').textContent = 'Zuerst A und B markieren.';
+      return;
+    }
+    const currentItem = keepers.find((k) => k.id === keeperPlayingId);
+    const next = currentItem?.compare === 'a' ? b : a;
+    playKeeper(next, { keepOffset: !!currentItem });
+  });
+
+  $('mergeKeepers')?.addEventListener('click', () => {
+    const { a, b } = comparePair();
+    if (!a || !b) {
+      $('keeperMsg').textContent = 'Zum Verschmelzen A und B markieren.';
+      return;
+    }
+    if (!a.bars?.length || !b.groove?.length) {
+      $('keeperMsg').textContent = 'Beide Ideen brauchen den vollen Stand. Bitte erneut speichern.';
+      return;
+    }
+    if (keepers.length >= MAX_KEEPERS) {
+      $('keeperMsg').textContent = '10 Ideen gespeichert. Bitte erst Platz für die neue Idee schaffen.';
+      return;
+    }
+    const soundFrom = $('mergeSound')?.value === 'b' ? 'b' : 'a';
+    const merged = mergeKeepers(a, b, { soundFrom, id: String(Date.now()) });
+    restoreWorkbench({
+      ...merged,
+      chordsText: firstChords(merged.bars).map(sym).join(', '),
+      variants: [{ name: merged.name, text: 'Verschmolzen.', bars: merged.bars }],
+      current: 0,
+      original: firstChords(merged.bars),
+    });
+    const snap = captureWorkbench(merged.name);
+    keepers = addKeeper(keepers, points.attach(snap));
+    saveStore();
+    renderKeeperList();
+    $('msg').textContent = 'Verschmolzen und unter „Meine Ideen“ gespeichert.';
+  });
+
+  $('buildForm')?.addEventListener('click', () => buildSongForm());
+
+  await bootSessions();
+  setupWorlds();
+  openArea(null);
 }

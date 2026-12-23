@@ -1,0 +1,68 @@
+import { describe, expect, it } from 'vitest';
+import { parse, sym } from './theory.js';
+import { assembleForm, formFits, FORM_CATALOG, sectionPlan } from './form.js';
+
+function barsOf(text) {
+  return parse(text).map((c) => [c]);
+}
+
+describe('FORM_CATALOG', () => {
+  it('lists the four small forms', () => {
+    expect(FORM_CATALOG.map((f) => f.id)).toEqual(['loop', 'develop', 'rise', 'sketch']);
+    expect(FORM_CATALOG.find((f) => f.id === 'loop').pattern).toEqual(['A', 'A', 'A', 'A']);
+    expect(FORM_CATALOG.find((f) => f.id === 'develop').pattern).toEqual(['A', "A'", 'B', 'A']);
+    expect(FORM_CATALOG.find((f) => f.id === 'rise').pattern).toEqual(['A', 'B', 'C', 'B']);
+    expect(FORM_CATALOG.find((f) => f.id === 'sketch').pattern).toEqual([
+      'Intro',
+      'Strophe',
+      'Refrain',
+      'Bridge',
+      'Refrain',
+    ]);
+  });
+});
+
+describe('formFits', () => {
+  it('rejects forms longer than 64 bars', () => {
+    expect(formFits('loop', 8)).toBe(true);
+    expect(formFits('sketch', 16)).toBe(false);
+    expect(formFits('loop', 16)).toBe(true);
+  });
+});
+
+describe('sectionPlan', () => {
+  it('maps sketch labels onto A/B/C material', () => {
+    expect(sectionPlan('sketch')).toEqual({
+      Intro: 'A',
+      Strophe: 'A',
+      Refrain: 'B',
+      Bridge: 'C',
+    });
+  });
+});
+
+describe('assembleForm', () => {
+  it('concatenates sections and records section starts', () => {
+    const A = barsOf('Am, F, C, G');
+    const B = barsOf('Dm, G, C, E7');
+    const form = assembleForm('develop', { A, "A'": A, B });
+    expect(form.bars).toHaveLength(16);
+    expect(form.bars.slice(0, 4).map((bar) => bar.map(sym).join(' '))).toEqual(['Am', 'F', 'C', 'G']);
+    expect(form.bars.slice(8, 12).map((bar) => bar.map(sym).join(' '))).toEqual(['Dm', 'G', 'C', 'E7']);
+    expect(form.sections.map((s) => s.label)).toEqual(['A', "A'", 'B', 'A']);
+    expect(form.sections[2]).toMatchObject({ start: 8, length: 4, key: 'B' });
+  });
+
+  it('keeps locked section bars when provided', () => {
+    const A = barsOf('C, G, Am, F');
+    const lockedIntro = barsOf('Em, Am, F, C');
+    const form = assembleForm('sketch', {
+      Intro: lockedIntro,
+      Strophe: A,
+      Refrain: barsOf('F, G, C, C'),
+      Bridge: barsOf('Dm, G, Am, E'),
+    });
+    expect(form.bars.slice(0, 4).map((bar) => bar.map(sym).join(' '))).toEqual(['Em', 'Am', 'F', 'C']);
+    expect(form.bars.slice(-4).map((bar) => bar.map(sym).join(' '))).toEqual(['F', 'G', 'C', 'C']);
+  });
+});

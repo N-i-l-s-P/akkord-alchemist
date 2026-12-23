@@ -55,6 +55,19 @@ describe('presets', () => {
     expect(roll.bpm).toBeGreaterThan(0);
   });
 
+  it('pins the tonic when tonicPc is set', () => {
+    for (let i = 0; i < 16; i++) {
+      const roll = rollProgression({ poolId: 'pop', bars: 8, tonicPc: 5 });
+      expect(roll.label.startsWith('F ·')).toBe(true);
+      expect(parse(roll.text).length).toBe(8);
+    }
+  });
+
+  it('keeps a provided bpm instead of rolling a pool tempo', () => {
+    const roll = rollProgression({ poolId: 'ballade', bars: 4, bpm: 77 });
+    expect(roll.bpm).toBe(77);
+  });
+
   it('resolvePool(all) picks a real pool', () => {
     const p = resolvePool('all');
     expect(POOLS[p.id]).toBeTruthy();

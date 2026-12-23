@@ -50,6 +50,28 @@ export const pcOf = (n) =>
 
 /** Soft limit for free input / audio safety — extras are truncated with a warning. */
 export const MAX_BARS = 64;
+/** Grid, preview and score share a two-chord bar. */
+export const MAX_CHORDS_PER_BAR = 2;
+
+export function clampBar(bar, max = MAX_CHORDS_PER_BAR) {
+  if (!bar?.length) return [];
+  return bar.slice(0, max).map((c) => ({ ...c }));
+}
+
+// Drafts and auditions must not change accidentals in the active score.
+export function withSpelling(text, fn) {
+  const previous = names;
+  try {
+    useSpelling(text);
+    return fn();
+  } finally {
+    names = previous;
+  }
+}
+
+export function useSpelling(text) {
+  names = /[#♯]/.test(text) ? SHARP : FLAT;
+}
 
 export function parse(text) {
   text = text.replace(/♭/g, 'b').replace(/♯/g, '#').trim();
@@ -57,8 +79,7 @@ export function parse(text) {
     .map((s) => s.replace(/\s+/g, ''))
     .filter(Boolean);
   if (!parts.length) throw Error('Gib mindestens einen Akkord ein.');
-  names = text.includes('#') ? SHARP : FLAT;
-  return parts.map((p) => {
+  const chords = parts.map((p) => {
     const m = p.match(/^([A-Ga-g])([#b]?)(.*?)(?:\/([A-G][#b]?))?$/);
     if (!m) throw Error('Unbekannter Akkord: ' + p);
     const q = m[3]
@@ -70,6 +91,8 @@ export function parse(text) {
     const n = m[1].toUpperCase() + m[2];
     return chord(pcOf(n), q, m[4] ? pcOf(m[4]) : null, n);
   });
+  useSpelling(text);
+  return chords;
 }
 
 /** Keep at most max chords; report whether truncation happened. */

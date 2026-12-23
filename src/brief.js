@@ -4,6 +4,9 @@ const INSTRUMENTS = {
   0: 'Piano',
   4: 'E-Piano',
   24: 'Gitarre',
+  33: 'E-Bass',
+  38: 'Synthbass',
+  43: 'Kontrabass',
   48: 'Streicher',
   89: 'Pad',
 };
@@ -124,6 +127,8 @@ export function fingerprint(snap) {
     style: snap.style || 'pop',
     mut: +snap.mut || 2,
     program: String(snap.program ?? '0'),
+    bassProgram: snap.bassProgram == null || snap.bassProgram === '' ? 'same' : String(snap.bassProgram),
+    lage: snap.lage || 'kompakt',
     bpm,
     movement,
     variantName: snap.variant?.name || 'Original',
@@ -233,6 +238,17 @@ function instrumentLead(fp) {
   return INSTRUMENTS[fp.program] || 'Piano';
 }
 
+function klangLead(fp) {
+  const bits = [];
+  if (fp.bassProgram === 'off') bits.push('Bass aus');
+  else if (fp.bassProgram && fp.bassProgram !== 'same' && fp.bassProgram !== fp.program) {
+    bits.push(INSTRUMENTS[fp.bassProgram] || 'eigener Bass');
+  }
+  if (fp.lage === 'weit') bits.push('Lage weit');
+  if (fp.lage === 'luftig') bits.push('Lage luftig');
+  return bits.length ? ' ' + bits.join(', ') + '.' : '';
+}
+
 function uploadClause(seed) {
   return pickAt(seed, [
     'Nutze die hochgeladene WAV als harmonische und rhythmische Referenz: Arrangement und Klang menschlich neu interpretieren, den Synth-MIDI-Charakter nicht kopieren',
@@ -257,12 +273,12 @@ function closingClause(fp, seed) {
 export function buildSimpleBrief(snap) {
   const fp = fingerprint(snap);
   const seed = hash(
-    [fp.progression, fp.style, fp.variantName, fp.energy, fp.program, fp.bpm, fp.movement, fp.mut].join('|'),
+    [fp.progression, fp.style, fp.variantName, fp.energy, fp.program, fp.bassProgram, fp.lage, fp.bpm, fp.movement, fp.mut].join('|'),
   );
   const inst = instrumentLead(fp);
   const tempoFeel =
     fp.bpm < 80 ? 'eher langsam' : fp.bpm > 110 ? 'eher zügig' : 'im mittleren Tempo';
-  const opening = `Ein ${STYLE_LABEL[fp.style] || fp.style}-Entwurf bei ${fp.bpm} BPM (${tempoFeel}) mit ${inst} als Ausgangsklang. ${styleTexture(fp, seed)}.`;
+  const opening = `Ein ${STYLE_LABEL[fp.style] || fp.style}-Entwurf bei ${fp.bpm} BPM (${tempoFeel}) mit ${inst} als Ausgangsklang.${klangLead(fp)} ${styleTexture(fp, seed)}.`;
   const body = `${harmonyClause(fp, seed >>> 3)}. ${energyClause(fp, seed >>> 7)}. ${variantClause(fp, seed >>> 11)}.`;
   const upload = `${uploadClause(seed >>> 15)}.`;
   const end = closingClause(fp, seed >>> 19);
@@ -329,7 +345,7 @@ function variantMood(fp, seed) {
 export function buildSongIdeaSeed(snap) {
   const fp = fingerprint(snap);
   const seed = hash(
-    ['idea', fp.style, fp.variantName, fp.energy, fp.program, fp.bpm, fp.movement, fp.mut, fp.mode, fp.bars].join('|'),
+    ['idea', fp.style, fp.variantName, fp.energy, fp.program, fp.bassProgram, fp.lage, fp.bpm, fp.movement, fp.mut, fp.mode, fp.bars].join('|'),
   );
   const inst = instrumentLead(fp);
   const label = STYLE_LABEL[fp.style] || fp.style;
@@ -342,7 +358,7 @@ export function buildSongIdeaSeed(snap) {
     `[Tempo] ${fp.bpm} BPM (${tempoFeel})`,
     `[Energie] ${energyLabel(fp)} — ${feelClause(fp, seed >>> 7)}`,
     `[Harmonie] ${modeFeel}; ${mutClause(fp, seed >>> 11)}`,
-    `[Instrumente] ${inst} führt; Begleitung und Texturen neu setzen`,
+    `[Instrumente] ${inst} führt${fp.bassProgram === 'off' ? ', Bass aus' : fp.bassProgram && fp.bassProgram !== 'same' && fp.bassProgram !== fp.program ? ', Bass ' + (INSTRUMENTS[fp.bassProgram] || 'eigen') : ''}${fp.lage === 'weit' || fp.lage === 'luftig' ? ', Lage ' + fp.lage : ''}; Begleitung und Texturen neu setzen`,
     `[Arrangement] ${variantMood(fp, seed >>> 19)}`,
   ];
   return lines.join('\n');

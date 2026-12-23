@@ -6,6 +6,7 @@ import {
   buildPalette,
   appendDraft,
   draftToFieldText,
+  suggestNext,
 } from './palette.js';
 import { parse, sym } from './theory.js';
 
@@ -63,5 +64,25 @@ describe('draft helpers', () => {
     expect(appendDraft(['C', 'Am'], 'F')).toEqual(['C', 'Am', 'F']);
     expect(draftToFieldText(['C', 'Am', 'F'])).toBe('C, Am, F');
     expect(draftToFieldText([])).toBe('');
+  });
+});
+
+describe('suggestNext', () => {
+  it('offers five labelled followers after C in C major', async () => {
+    const prev = parse('C')[0];
+    const next = suggestNext({ prev, rootId: 'C', scaleId: 'major' });
+    expect(next.map((s) => s.kind)).toEqual(['vertraut', 'sog', 'weich', 'ueberraschend', 'offen']);
+    expect(next.map((s) => s.label)).toEqual(['Vertraut', 'Mehr Sog', 'Weich', 'Überraschend', 'Offen']);
+    next.forEach((s) => expect(() => parse(s.symbol)).not.toThrow());
+    expect(new Set(next.map((s) => s.symbol)).size).toBe(5);
+  });
+
+  it('uses the handoff colours after C: G, a dominant pull, a softer minor, a surprise, a sus', async () => {
+    const next = suggestNext({ prev: parse('C')[0], rootId: 'C', scaleId: 'major' });
+    const by = Object.fromEntries(next.map((s) => [s.kind, s.symbol]));
+    expect(by.vertraut).toBe('G');
+    expect(by.sog).toMatch(/7/);
+    expect(by.weich).toMatch(/m/);
+    expect(by.offen).toMatch(/sus/);
   });
 });

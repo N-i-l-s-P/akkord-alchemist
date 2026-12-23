@@ -1,8 +1,8 @@
-import { sym } from './theory.js';
+import { clampBar, sym } from './theory.js';
 
 /** Deep-copy a bar (chord array) so later edits do not mutate the lock. */
 export function cloneBar(bar) {
-  return bar.map((c) => ({ ...c }));
+  return clampBar(bar);
 }
 
 /** Drop lock entries at or beyond `length`. */
@@ -36,6 +36,21 @@ export function applyBarLocks(variants, locks) {
  * Multi-chord locks contribute only their first chord to the field text
  * (parser has no bar grouping); full bars stay in the lock map for applyBarLocks.
  */
+/**
+ * Replace one unlocked bar of a single variant. Other variants and bars stay.
+ */
+export function replaceUnlockedBar(variants, variantIndex, barIndex, freshBar, locks) {
+  const map = locks instanceof Map ? locks : new Map(Object.entries(locks || {}).map(([k, v]) => [+k, v]));
+  if (map.has(barIndex)) return variants;
+  const target = variants?.[variantIndex];
+  if (!target?.bars?.[barIndex] || !freshBar?.length) return variants;
+  return variants.map((v, i) => {
+    if (i !== variantIndex) return v;
+    const bars = v.bars.map((bar, j) => (j === barIndex ? cloneBar(freshBar) : cloneBar(bar)));
+    return { ...v, bars };
+  });
+}
+
 export function mergeProgressionWithLocks(rolled, locks) {
   const map = locks instanceof Map ? locks : new Map(Object.entries(locks).map(([k, v]) => [+k, v]));
   const chords = rolled.map((c, i) => {

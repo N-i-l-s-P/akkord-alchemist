@@ -1,4 +1,4 @@
-import { chord, mod, names } from './theory.js';
+import { chord, clampBar, mod, names } from './theory.js';
 
 /** Weirdness 0…4 → chance a spice pass fires. */
 const SPICE_PROB = [0, 0.12, 0.28, 0.5, 0.72];
@@ -37,6 +37,11 @@ function cloneBar(bar) {
   return bar.map((c) => ({ ...c }));
 }
 
+function appendChord(bar, next) {
+  if (bar.length >= 2) bar[bar.length - 1] = next;
+  else bar.push(next);
+}
+
 /**
  * Apply one named harmonic trick to a bar (chord array).
  * @param {string} id
@@ -67,18 +72,18 @@ export function applyTrick(id, bar, tonic, rng = Math.random, nextRoot = tonic) 
     case 'modalMix': {
       const off = [8, 10, 3][Math.floor(rng() * 3)] || 8;
       const r = mod(t + off);
-      out.push(chord(r, '', null, names[r]));
-      return out;
+      appendChord(out, chord(r, '', null, names[r]));
+      return clampBar(out);
     }
     case 'backdoor': {
       const r = mod(t + 10);
-      out.push(chord(r, '7', null, names[r]));
-      return out;
+      appendChord(out, chord(r, '7', null, names[r]));
+      return clampBar(out);
     }
     case 'tritone': {
       const r = mod((nextRoot ?? t) + 1);
-      out.push(chord(r, '7', null, names[r]));
-      return out;
+      appendChord(out, chord(r, '7', null, names[r]));
+      return clampBar(out);
     }
     case 'inversion': {
       const step = rng() < 0.5 ? 4 : 7;
@@ -119,5 +124,5 @@ export function spiceBars(bars, weirdness, tonic, rng = Math.random, allowedTric
     const next = out[(i + 1) % out.length][0]?.root ?? tonic;
     out[i] = applyTrick(trick, out[i], tonic, rng, next);
   }
-  return out;
+  return out.map((bar) => clampBar(bar));
 }

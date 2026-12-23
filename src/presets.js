@@ -352,23 +352,25 @@ export function materializeDegrees(degrees, tonicPc, sharp) {
  * Roll a progression from a pool (or all pools).
  * @returns {{ text: string, label: string, bpm: number, poolId: string }}
  */
-export function rollProgression({ poolId = 'all', bars = 8, avoid = '', bias = [] } = {}) {
+export function rollProgression({ poolId = 'all', bars = 8, avoid = '', bias = [], tonicPc, bpm: fixedBpm } = {}) {
   let text = '',
     label = '',
     bpm = 96,
     id = poolId;
+  const pinnedTonic = Number.isFinite(+tonicPc) ? mod(+tonicPc) : null;
+  const pinnedBpm = Number.isFinite(+fixedBpm) ? Math.max(40, Math.min(200, Math.round(+fixedBpm))) : null;
   let guard = 0;
   do {
     const pool = resolvePool(poolId);
     id = pool.id;
-    const t = Math.floor(Math.random() * 12);
+    const t = pinnedTonic == null ? Math.floor(Math.random() * 12) : pinnedTonic;
     const family = pool.family;
     const sharp = (SHARP_TONICS[family] || SHARP_TONICS.Dur).includes(t);
     const degrees = pickPhrases(phrasesForBias(pool.phrases, bias), phraseCountForBars(bars));
     text = materializeDegrees(degrees, t, sharp);
     const set = sharp ? SHARP : FLAT;
     label = `${set[t]} · ${pool.label}`;
-    bpm = pick(pool.bpm);
+    bpm = pinnedBpm == null ? pick(pool.bpm) : pinnedBpm;
     guard += 1;
   } while (text === avoid && guard < 12);
   return { text, label, bpm, poolId: id };

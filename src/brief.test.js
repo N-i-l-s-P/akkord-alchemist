@@ -79,6 +79,12 @@ describe('buildSimpleBrief', () => {
     const text = buildSimpleBrief(input({ program: '48', bpm: 84 }));
     expect(text).toMatch(/84\s*BPM/);
     expect(text).toMatch(/Streicher/);
+  });
+
+  it('names a separate bass instrument when present', () => {
+    const text = buildSimpleBrief(input({ program: '0', bassProgram: '33', lage: 'weit' }));
+    expect(text).toMatch(/E-Bass/);
+    expect(text.toLowerCase()).toMatch(/weit/);
     expect(text).toContain('Am F C G');
     expect(text.toLowerCase()).toMatch(/wav|upload|referenz|hochgeladen/);
     expect(text).not.toMatch(/undefined/);

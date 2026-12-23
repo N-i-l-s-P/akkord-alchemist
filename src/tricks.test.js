@@ -37,6 +37,14 @@ describe('applyTrick', () => {
     expect(out[out.length - 1].root).toBe(1); // Db7 toward C
   });
 
+  it('does not grow a two-chord bar past two chords', () => {
+    const bar = parse('C, Am');
+    for (const id of ['modalMix', 'backdoor', 'tritone']) {
+      const out = applyTrick(id, bar, tonic, () => 0, 0);
+      expect(out.length).toBeLessThanOrEqual(2);
+    }
+  });
+
   it('inversion sets bass to third or fifth', () => {
     const bar = parse('C');
     const out = applyTrick('inversion', bar, tonic, () => 0);
@@ -101,5 +109,21 @@ describe('spiceBars', () => {
     const bars = parse('C, G, Am, F').map((c) => [{ ...c }]);
     const out = spiceBars(bars, 3, 0, rng, ['pedal', 'inversion']);
     expect(sym(out[1][0])).toBe('G/C');
+  });
+
+  it('never leaves more than two chords in a bar', () => {
+    const bars = [
+      parse('C, Am'),
+      parse('F, G'),
+      parse('Dm, E'),
+      parse('C, Am'),
+    ];
+    let n = 0;
+    const rng = () => {
+      const seq = [0, 0, 0.1, 0];
+      return seq[n++ % seq.length];
+    };
+    const out = spiceBars(bars, 4, 0, rng);
+    out.forEach((bar) => expect(bar.length).toBeLessThanOrEqual(2));
   });
 });

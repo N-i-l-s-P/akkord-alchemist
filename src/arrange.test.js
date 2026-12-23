@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { parse } from './theory.js';
-import { build, chordPreviewABC, FILLS, GROOVES, toABC } from './arrange.js';
+import { build, chordPreviewABC, FILLS, GROOVES, toABC, voice } from './arrange.js';
 
 const groove = [
   { up: 'x-------', alt: 'x---x---', bass: 'R-------', fill: 'x-x-0123', dyn: '!p!' },
@@ -109,6 +109,42 @@ describe('build', () => {
       expect(build(src, style, 2)).toHaveLength(4);
     }
   });
+
+  it('keeps more plain triads when Fülle is schlicht than reichhaltig', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    const src = parse('C, G, Am, F, C, G, Am, F');
+    const plain = new Set(['', 'm', 'dim']);
+    const countPlain = (bars) => bars.flat().filter((c) => plain.has(c.q)).length;
+    const thin = build(src, 'pop', 2, { fuelle: 0 });
+    const rich = build(src, 'pop', 2, { fuelle: 2 });
+    expect(countPlain(thin[1].bars)).toBeGreaterThan(countPlain(rich[1].bars));
+  });
+
+  it('keeps adventure roots closer to the source when Tonarttreue is streng', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    const src = parse('C, G, Am, F, C, G, Am, F');
+    const drift = (bars) =>
+      bars.reduce((n, bar, i) => n + (bar[0].root === src[i].root ? 0 : 1), 0);
+    const strict = build(src, 'pop', 4, { treue: 0 });
+    const wild = build(src, 'pop', 4, { treue: 2 });
+    expect(drift(strict[3].bars)).toBeLessThan(drift(wild[3].bars));
+  });
+
+  it('uses more two-chord bars when Wechsel is häufig than sparsam', () => {
+    let i = 0;
+    vi.spyOn(Math, 'random').mockImplementation(() => {
+      const seq = [0.05, 0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75];
+      return seq[i++ % seq.length];
+    });
+    const src = parse('C, G, Am, F, C, G, Am, F');
+    const doubles = (bars) => bars.filter((bar) => bar.length > 1).length;
+    const sparse = build(src, 'pop', 2, { wechsel: 0 });
+    i = 0;
+    const busy = build(src, 'pop', 2, { wechsel: 2 });
+    expect(doubles(busy[1].bars) + doubles(busy[2].bars)).toBeGreaterThan(
+      doubles(sparse[1].bars) + doubles(sparse[2].bars),
+    );
+  });
 });
 
 describe('chordPreviewABC', () => {
@@ -119,6 +155,28 @@ describe('chordPreviewABC', () => {
     expect(abc).toMatch(/"F"/);
     expect(abc).not.toMatch(/0123/);
     expect(abc.split('\n').some((l) => l.includes('[') && l.includes(']'))).toBe(true);
+  });
+
+  it('plays at most two chords, matching the score split', () => {
+    const bar = parse('C, Am, Ab7');
+    const preview = chordPreviewABC(bar, { bpm: 90, program: '0' });
+    expect(preview).toMatch(/"C"/);
+    expect(preview).toMatch(/"Am"/);
+    expect(preview).not.toMatch(/"Ab7"/);
+    const v = { name: 'Original', bars: [bar, parse('F'), parse('G'), parse('C')] };
+    const abc = toABC(v, {
+      groove: [
+        { up: 'x-------', alt: 'x-------', bass: 'R-------', fill: 'x-------', dyn: '!mf!' },
+        { up: 'x-------', alt: 'x-------', bass: 'R-------', fill: 'x-------', dyn: '!mf!' },
+        { up: 'x-------', alt: 'x-------', bass: 'R-------', fill: 'x-------', dyn: '!mf!' },
+        { up: 'x-------', alt: 'x-------', bass: 'R-------', fill: 'x-------', dyn: '!mf!' },
+      ],
+      bpm: 90,
+      program: '0',
+    });
+    expect(abc).toMatch(/"C"/);
+    expect(abc).toMatch(/"Am"/);
+    expect(abc).not.toMatch(/"Ab7"/);
   });
 });
 
@@ -190,5 +248,89 @@ describe('toABC bar lengths', () => {
         barsForVoice(abc, voice).forEach((bar) => expect(eighths(bar)).toBe(8));
       }
     }
+  });
+});
+
+function programsByVoice(abc) {
+  const lines = abc.split('\n');
+  const found = { 1: [], 2: [] };
+  let voice = null;
+  for (const line of lines) {
+    if (line === 'V:1' || line === 'V:2') voice = line.slice(2);
+    const m = line.match(/^%%MIDI program (\S+)/);
+    if (m && voice) found[voice].push(m[1]);
+  }
+  return found;
+}
+
+function span(notes) {
+  const midi = notes.map((n) => n.midi);
+  return Math.max(...midi) - Math.min(...midi);
+}
+
+describe('klang: bass instrument and lage', () => {
+  const src = parse('C, G, Am, F');
+  const v = { name: 'Original', bars: src.map((c) => [{ ...c }]) };
+
+  it('keeps both voices on the chord instrument by default', () => {
+    const abc = toABC(v, { groove, bpm: 72, program: '0' });
+    expect(programsByVoice(abc)[1].every((p) => p === '0')).toBe(true);
+    expect(programsByVoice(abc)[2].every((p) => p === '0')).toBe(true);
+  });
+
+  it('puts a separate bass program on voice 2 only', () => {
+    const abc = toABC(v, { groove, bpm: 72, program: '0', bassProgram: '33' });
+    expect(programsByVoice(abc)[1].every((p) => p === '0')).toBe(true);
+    expect(programsByVoice(abc)[2].every((p) => p === '33')).toBe(true);
+  });
+
+  it('silences the bass voice when bass is off, still 8 eighths', () => {
+    const abc = toABC(v, { groove, bpm: 72, program: '0', bassProgram: 'off' });
+    const bars = barsForVoice(abc, 2);
+    expect(bars.length).toBe(4);
+    bars.forEach((bar) => {
+      expect(bar.replace(/\s/g, '')).toMatch(/^z/);
+      expect(eighths(bar)).toBe(8);
+      expect(bar).not.toMatch(/[A-Ga-g]/);
+    });
+  });
+
+  it('opens the voicing when Lage is weit', () => {
+    const c = parse('Cmaj7')[0];
+    expect(span(voice(c, 65, 'weit'))).toBeGreaterThan(span(voice(c, 65, 'kompakt')));
+  });
+
+  it('keeps a wide guitar voicing open without lifting the top note an octave', () => {
+    const c = parse('G')[0];
+    const wide = voice(c, 65, 'weit');
+    const guitar = voice(c, 65, 'weit', '24');
+    const top = (notes) => Math.max(...notes.map((n) => n.midi));
+    expect(top(guitar)).toBeLessThan(top(wide));
+    expect(top(guitar)).toBe(top(voice(c, 65, 'kompakt')));
+    expect(Math.min(...guitar.map((n) => n.midi))).toBeLessThan(Math.min(...voice(c, 65, 'kompakt').map((n) => n.midi)));
+    expect(span(guitar)).toBeGreaterThan(span(voice(c, 65, 'kompakt')));
+    expect(toABC(v, { groove, bpm: 72, program: '24', lage: 'weit' }))
+      .not.toBe(toABC(v, { groove, bpm: 72, program: '0', lage: 'weit' }));
+  });
+
+  it('thins the voicing when Lage is luftig', () => {
+    const c = parse('Cmaj7')[0];
+    expect(voice(c, 65, 'luftig').length).toBeLessThan(voice(c, 65, 'kompakt').length);
+  });
+
+  it('writes Lage into the upper voice of toABC', () => {
+    const compact = toABC(v, { groove, bpm: 72, program: '0', lage: 'kompakt' });
+    const wide = toABC(v, { groove, bpm: 72, program: '0', lage: 'weit' });
+    expect(wide).not.toBe(compact);
+    barsForVoice(wide, 1).forEach((bar) => expect(eighths(bar)).toBe(8));
+  });
+
+  it('applies bass program and Lage to chord preview', () => {
+    const bar = parse('Am');
+    const abc = chordPreviewABC(bar, { bpm: 90, program: '4', bassProgram: '38', lage: 'weit' });
+    expect(abc).toMatch(/V:1\n%%MIDI program 4/);
+    expect(abc).toMatch(/V:2\n%%MIDI program 38/);
+    const compact = chordPreviewABC(bar, { bpm: 90, program: '4', lage: 'kompakt' });
+    expect(abc).not.toBe(compact);
   });
 });

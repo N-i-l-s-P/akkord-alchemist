@@ -1,5 +1,8 @@
-import { L, PC, Q, STEP, chord, mod, names, pick, sym } from './theory.js';
+import { L, PC, Q, STEP, chord, clampBar, mod, names, pick, sym } from './theory.js';
 import { spiceBars, tricksForFamilies } from './tricks.js';
+import { groove } from './groove.js';
+
+export { ARCS, FILLS, GROOVES, groove, newGroove, restoreGroove } from './groove.js';
 
 const STYLE = {
   pop: [['add9', '', 'sus2'], ['m7', 'm'], ['7', '7sus4']],
@@ -15,19 +18,41 @@ const STYLE = {
 
 /** Weirdness 0…4 → change probability for Farbe/Spannung moves. */
 const WEIRD_PROB = [0.08, 0.22, 0.4, 0.62, 0.9];
+const CHANGE_PROB = [
+  [0.02, 0.08, 0.14, 0.22, 0.32],
+  WEIRD_PROB,
+  [0.28, 0.48, 0.68, 0.84, 0.96],
+];
+const THIN = { maj: ['', '', 'sus2'], min: ['m', 'm', 'madd9'], dom: ['', '7', 'sus4'] };
+const RICH = { maj: ['maj7', 'maj9', 'add9'], min: ['m7', 'm9', 'm7'], dom: ['9', '13', '7b9'] };
+
+function level3(v, fallback = 1) {
+  const n = +v;
+  return Number.isFinite(n) ? Math.max(0, Math.min(2, n)) : fallback;
+}
 
 export function build(src, style, mut, opts = {}) {
   const key = STYLE[style] ? style : 'pop';
-  const [maj, min, dom] = STYLE[key],
+  const styleQs = STYLE[key],
     tonic = src[0].root,
     n = src.length;
   const w = Math.max(0, Math.min(4, +mut || 0));
+  const fuelle = level3(opts.fuelle, 1);
+  const treue = level3(opts.treue, 1);
+  const wechsel = level3(opts.wechsel, 1);
+  const [maj, min, dom] = fuelle === 0 ? [THIN.maj, THIN.min, THIN.dom] : fuelle === 2 ? [RICH.maj, RICH.min, RICH.dom] : styleQs;
   const allowedTricks = tricksForFamilies(opts.trickFamilies || []);
   const rel = (c) => mod(c.root - tonic),
     next = (i) => src[(i + 1) % n],
-    prob = WEIRD_PROB[w];
-  const color = (c) =>
-    c.q === '' ? { ...c, q: pick(rel(c) === 7 ? dom : maj) } : c.q === 'm' ? { ...c, q: pick(min) } : { ...c };
+    prob = CHANGE_PROB[wechsel][w];
+  const color = (c) => {
+    if (fuelle === 2) {
+      if (c.q === 'm' || (String(c.q).startsWith('m') && !String(c.q).startsWith('maj'))) return { ...c, q: pick(min) };
+      if (rel(c) === 7 || /7/.test(c.q)) return { ...c, q: pick(dom) };
+      return { ...c, q: pick(maj) };
+    }
+    return c.q === '' ? { ...c, q: pick(rel(c) === 7 ? dom : maj) } : c.q === 'm' ? { ...c, q: pick(min) } : { ...c };
+  };
   const vary = (moves) => {
     const sure = Math.floor(Math.random() * n);
     return src.map((c, i) => (i === sure || Math.random() < prob ? pick(moves)(c, i, color(c)) : [color(c)]));
@@ -49,11 +74,13 @@ export function build(src, style, mut, opts = {}) {
     },
   ]);
   const C = src.map((c) => [color(c)]);
-  if (w <= 1) C[n - 1] = [chord(tonic, pick(['maj7', 'add9', 'sus2']))];
+  if (treue === 0 || w <= 1) C[n - 1] = [chord(tonic, pick(fuelle === 0 ? ['', 'sus2', 'add9'] : ['maj7', 'add9', 'sus2']))];
   else {
-    const shift = pick(w >= 4 ? [1, 4, 6, 8, 11] : w >= 3 ? [2, 3, 4, 8, 9] : [3, 4, 8, 9]);
+    const shift = pick(
+      treue === 2 || w >= 4 ? [1, 4, 6, 8, 11] : w >= 3 ? [2, 3, 4, 8, 9] : [3, 4, 8, 9],
+    );
     const from = Math.max(1, Math.floor(n * pick([0.25, 0.5, 0.6]))),
-      to = w >= 4 ? n : Math.min(n, from + Math.max(1, Math.floor(n / 3)));
+      to = treue === 2 || w >= 4 ? n : Math.min(n, from + Math.max(1, Math.floor(n / 3)));
     for (let i = from; i < to; i++) {
       const r = mod(src[i].root + shift);
       C[i] = [color({ ...src[i], root: r, bass: null, name: names[r] })];
@@ -84,8 +111,13 @@ export function build(src, style, mut, opts = {}) {
   ];
 }
 
-// Voicing: choose each upper note close to the previous chord
-export function voice(c, center) {
+export function bassMidiProgram(program, bassProgram) {
+  if (bassProgram === 'off') return 'off';
+  if (bassProgram == null || bassProgram === '' || bassProgram === 'same') return String(program ?? '0');
+  return String(bassProgram);
+}
+
+function closeVoice(c, center) {
   let iv = Q[c.q];
   if (iv.length > 3) iv = iv.filter((i) => i !== 0 && !(iv.length > 4 && i === 7));
   return iv
@@ -96,6 +128,29 @@ export function voice(c, center) {
       return { midi: m, letter: (L.indexOf(c.name[0]) + STEP[i]) % 7 };
     })
     .sort((a, b) => a.midi - b.midi);
+}
+
+// Voicing: compact follows the previous chord; weit opens; luftig thins.
+export function voice(c, center, lage = 'kompakt', program) {
+  const notes = closeVoice(c, center);
+  if (lage === 'weit' && notes.length) {
+    const open = notes.map((n) => ({ ...n }));
+    const guitar = String(program) === '24';
+    // Guitar opens downward. Other instruments may also lift the top an octave.
+    if (open[0].midi - 12 >= (guitar ? 43 : 48)) open[0] = { ...open[0], midi: open[0].midi - 12 };
+    const last = open.length - 1;
+    if (!guitar && open[last].midi + 12 <= 84) open[last] = { ...open[last], midi: open[last].midi + 12 };
+    return open.sort((a, b) => a.midi - b.midi);
+  }
+  if (lage === 'luftig' && notes.length >= 3) {
+    return notes.filter((_, i) => i !== Math.floor(notes.length / 2));
+  }
+  return notes;
+}
+
+export function nextCenter(notes) {
+  const average = notes.reduce((sum, n) => sum + n.midi, 0) / notes.length;
+  return Math.round(Math.min(68, Math.max(62, average)));
 }
 
 export function note(p, state) {
@@ -118,9 +173,12 @@ export function note(p, state) {
 export function chordPreviewABC(bar, opts = {}) {
   const bpm = opts.bpm ?? 72;
   const prog = opts.program ?? '0';
+  const bassProg = bassMidiProgram(prog, opts.bassProgram);
+  const lage = opts.lage || 'kompakt';
   let center = 65;
   const us = {},
     ls = {};
+  bar = clampBar(bar);
   const n = Math.max(1, bar.length);
   const slice = n === 1 ? 8 : n === 2 ? 4 : Math.max(1, Math.floor(8 / n));
   let up = '',
@@ -129,168 +187,17 @@ export function chordPreviewABC(bar, opts = {}) {
   bar.forEach((c, i) => {
     const d = i === n - 1 ? 8 - used : slice;
     used += d;
-    const notes = voice(c, center);
-    center = Math.round(Math.min(68, Math.max(62, notes.reduce((a, x) => a + x.midi, 0) / notes.length)));
+    const notes = voice(c, center, lage, prog);
+    center = nextCenter(notes);
     up += '"' + sym(c) + '"[' + notes.map((x) => note(x, us)).join('') + ']' + d;
-    const bpc = c.bass == null ? c.root : c.bass;
-    low += note({ midi: 36 + bpc, letter: L.indexOf(names[bpc][0]) }, ls) + d;
+    if (bassProg === 'off') low += 'z' + d;
+    else {
+      const bpc = c.bass == null ? c.root : c.bass;
+      low += note({ midi: 36 + bpc, letter: L.indexOf(names[bpc][0]) }, ls) + d;
+    }
   });
-  return `X:1\nT:Chord\nM:4/4\nL:1/8\nQ:1/4=${bpm}\n%%MIDI gchordoff\n%%score {1 | 2}\nV:1 clef=treble\nV:2 clef=bass\nK:C\nV:1\n%%MIDI program ${prog}\n${up} |]\nV:2\n%%MIDI program ${prog}\n${low} |]\n`;
-}
-
-// 8 slots per bar. x = chord, 0-3 = single chord tone, - = hold, . = rest
-// Bass: R root, F fifth, O octave, A approach note to the next bar
-export const GROOVES = {
-  ruhig: {
-    up: [
-      'x---x---',
-      'x-----x-',
-      'x---.x--',
-      '.x----x-',
-      'x--.---x',
-      'x-.----x',
-      '--x-----',
-      'x-----.-',
-      'x--x----',
-      '.x--x---',
-      'x---x-.x',
-      '..x---x-',
-      'x-.-x---',
-      'x----x.-',
-      '.x-----x',
-      'x--.--x-',
-      '-x---x--',
-      '0-2-1---',
-      '3---1-2-',
-    ],
-    bass: [
-      'R---R---',
-      'R-----R-',
-      'R---.--.',
-      '.R--.R--',
-      'R--R----',
-      'R-----A-',
-      'R---F---',
-      'R--.R---',
-      '.R---R--',
-      'R-----F-',
-      'R-R-----',
-      'R---O-A-',
-    ],
-  },
-  mittel: {
-    up: [
-      'x--x--x-',
-      '.x--x-x-',
-      'x--x.x--',
-      'x.x--x.-',
-      '..x-x--x',
-      'x---x.x-',
-      '.x-x--x.',
-      'x--.x--x',
-      '.x.x--x-',
-      'x-x-x---',
-      'x-.x-x..',
-      'x--012x-',
-      '.x-.x-x.',
-      'x-x--x-x',
-      '..x-x-x-',
-      'x--x-.x-',
-      '.x--x.x-',
-      'x.x-x--x',
-      '.x-x.x-.',
-    ],
-    bass: [
-      'R--.R--.',
-      'R.R-R.R-',
-      'R---R-F-',
-      'R--R--F-',
-      '.R--F.-A',
-      'R-R---F-',
-      'R..R--F-',
-      'R---F-A-',
-      'R--RF---',
-      'R-F-O-F-',
-      'R..R..F-',
-      'R--F--A-',
-    ],
-  },
-  lebhaft: {
-    up: [
-      '.x.x.x.x',
-      'x.xx.x.x',
-      'xx.x.xx.',
-      '.x.xx.x.',
-      'x.x.xx.x',
-      'x-x.x-x.',
-      '.xx.x.xx',
-      'x.xx.x-x',
-      'x.x.x.xx',
-      'xx.xx.x.',
-      'x.x01.23',
-      '01230123',
-      'x0x1x2x3',
-      '.x.x.xx.',
-      'x.xx.xx.',
-      'xx.x.x.x',
-      '.xx.xx.x',
-      '0.x.2.x.',
-      'x.x-x.x.',
-      '02130213',
-    ],
-    bass: [
-      'R.R.F.FA',
-      'RORORORO',
-      'R--R.FOA',
-      'R.FR.OF.',
-      'R.R.R.R.',
-      'R.F.R.FA',
-      'R.R-F.R.',
-      '.R.R.F.A',
-      'R-R.F-R.',
-      'R.FR.OFA',
-      'R.R.F.R.',
-      'R.F.O.FA',
-    ],
-  },
-};
-export const FILLS = [
-  'x-x-0123',
-  '0123x---',
-  'x--x3210',
-  'x---..01',
-  '3.2.1.0.',
-  'x.x.0123',
-  '..x-3210',
-  'x--x.x-x',
-  '0.1.2.3.',
-  'x-0123x-',
-  '.x.x3210',
-  '3-2-1-0-',
-];
-export const ARCS = [
-  ['ruhig', 'mittel', 'lebhaft', 'mittel'],
-  ['mittel', 'mittel', 'lebhaft', 'ruhig'],
-  ['ruhig', 'ruhig', 'mittel', 'lebhaft'],
-  ['lebhaft', 'mittel', 'ruhig', 'lebhaft'],
-];
-
-export let groove;
-
-export function newGroove(fixed) {
-  const arc = pick(ARCS);
-  groove = arc.map((a) => {
-    const level = fixed === 'mix' ? a : fixed,
-      g = GROOVES[level];
-    return {
-      up: pick(g.up),
-      alt: pick(g.up),
-      bass: pick(g.bass),
-      fill: pick(FILLS),
-      dyn: { ruhig: '!p!', mittel: '!mf!', lebhaft: '!f!' }[level],
-    };
-  });
-  return groove;
+  const bassLine = bassProg === 'off' ? '0' : bassProg;
+  return `X:1\nT:Chord\nM:4/4\nL:1/8\nQ:1/4=${bpm}\n%%MIDI gchordoff\n%%score {1 | 2}\nV:1 clef=treble\nV:2 clef=bass\nK:C\nV:1\n%%MIDI program ${prog}\n${up} |]\nV:2\n%%MIDI program ${bassLine}\n${low} |]\n`;
 }
 
 export function line(pattern, chordAt, make) {
@@ -308,19 +215,22 @@ export function line(pattern, chordAt, make) {
 export function toABC(v, opts = {}) {
   const g = opts.groove || groove;
   const prog = opts.program ?? '0';
+  const bassProg = bassMidiProgram(prog, opts.bassProgram);
+  const lage = opts.lage || 'kompakt';
   const bpm = opts.bpm ?? 72;
   let center = 65;
   const up = [],
     low = [];
-  v.bars.forEach((bar, i) => {
+  v.bars.forEach((raw, i) => {
+    const bar = clampBar(raw);
     const sec = g[Math.floor(i / 4) % 4],
       pos = i % 4;
     const pu = pos === 3 ? sec.fill : pos === 1 ? sec.alt : sec.up;
     const chordAt = (k) => bar[bar.length > 1 && k >= 4 ? 1 : 0];
     const voiced = new Map(
       bar.map((c) => {
-        const notes = voice(c, center);
-        center = Math.round(Math.min(68, Math.max(62, notes.reduce((a, x) => a + x.midi, 0) / notes.length)));
+        const notes = voice(c, center, lage, prog);
+        center = nextCenter(notes);
         return [c, notes];
       }),
     );
@@ -342,30 +252,33 @@ export function toABC(v, opts = {}) {
         }),
     );
     low.push(
-      line(sec.bass, chordAt, (c, t, k, lens) => {
-        if (t === '.') return 'z' + lens.join('z');
-        const bpc = c.bass == null ? c.root : c.bass,
-          step = mod(bpc - c.root);
-        const letter =
-          step === 0
-            ? L.indexOf(c.name[0])
-            : STEP[step] != null
-              ? (L.indexOf(c.name[0]) + STEP[step]) % 7
-              : L.indexOf(names[bpc][0]);
-        let p = { midi: 36 + bpc, letter };
-        if (t === 'O') p = { midi: p.midi + 12, letter };
-        if (t === 'F' && step === 0) p = { midi: p.midi + (c.q === 'dim' || c.q === 'm7b5' ? 6 : 7), letter: (letter + 4) % 7 };
-        const nb = v.bars[(i + 1) % v.bars.length][0],
-          target = nb.bass == null ? nb.root : nb.bass;
-        if (t === 'A' && target !== bpc) p = { midi: 36 + target - 1, letter: (L.indexOf(names[target][0]) + 6) % 7 };
-        return tie(() => note(p, ls), lens);
-      }),
+      bassProg === 'off'
+        ? 'z8'
+        : line(sec.bass, chordAt, (c, t, k, lens) => {
+          if (t === '.') return 'z' + lens.join('z');
+          const bpc = c.bass == null ? c.root : c.bass,
+            step = mod(bpc - c.root);
+          const letter =
+            step === 0
+              ? L.indexOf(c.name[0])
+              : STEP[step] != null
+                ? (L.indexOf(c.name[0]) + STEP[step]) % 7
+                : L.indexOf(names[bpc][0]);
+          let p = { midi: 36 + bpc, letter };
+          if (t === 'O') p = { midi: p.midi + 12, letter };
+          if (t === 'F' && step === 0) p = { midi: p.midi + (c.q === 'dim' || c.q === 'm7b5' ? 6 : 7), letter: (letter + 4) % 7 };
+          const nb = v.bars[(i + 1) % v.bars.length][0],
+            target = nb.bass == null ? nb.root : nb.bass;
+          if (t === 'A' && target !== bpc) p = { midi: 36 + target - 1, letter: (L.indexOf(names[target][0]) + 6) % 7 };
+          return tie(() => note(p, ls), lens);
+        }),
     );
   });
+  const bassLine = bassProg === 'off' ? '0' : bassProg;
   let s = `X:1\nT:${v.name}\nM:4/4\nL:1/8\nQ:1/4=${bpm}\n%%MIDI gchordoff\n%%score {1 | 2}\nV:1 clef=treble\nV:2 clef=bass\nK:C\n`;
   for (let i = 0; i < up.length; i += 4) {
     const end = i + 4 >= up.length ? ' |]' : ' |';
-    s += `V:1\n%%MIDI program ${prog}\n${up.slice(i, i + 4).join('| ')}${end}\nV:2\n%%MIDI program ${prog}\n${low.slice(i, i + 4).join('| ')}${end}\n`;
+    s += `V:1\n%%MIDI program ${prog}\n${up.slice(i, i + 4).join('| ')}${end}\nV:2\n%%MIDI program ${bassLine}\n${low.slice(i, i + 4).join('| ')}${end}\n`;
   }
   return s;
 }

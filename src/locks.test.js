@@ -6,6 +6,7 @@ import {
   cloneBar,
   mergeProgressionWithLocks,
   pruneLocks,
+  replaceUnlockedBar,
 } from './locks.js';
 
 describe('cloneBar', () => {
@@ -49,6 +50,26 @@ describe('applyBarLocks', () => {
     const locks = new Map([[5, parse('Am')]]);
     const locked = applyBarLocks(variants, locks);
     expect(locked[0].bars).toHaveLength(2);
+  });
+});
+
+describe('replaceUnlockedBar', () => {
+  it('replaces only the chosen bar of the current variant', () => {
+    const src = parse('C, G, Am, F');
+    const variants = build(src, 'pop', 0);
+    const next = replaceUnlockedBar(variants, 1, 2, parse('Bb, F'), new Map());
+    expect(next[1].bars[2].map(sym)).toEqual(['Bb', 'F']);
+    expect(next[0].bars[2].map(sym)).toEqual(variants[0].bars[2].map(sym));
+    expect(next[1].bars[0].map(sym)).toEqual(variants[1].bars[0].map(sym));
+    expect(variants[1].bars[2].map(sym)).not.toEqual(['Bb', 'F']);
+  });
+
+  it('leaves a locked bar unchanged', () => {
+    const src = parse('C, G, Am, F');
+    const variants = build(src, 'pop', 0);
+    const locks = new Map([[2, parse('Am')]]);
+    const next = replaceUnlockedBar(variants, 1, 2, parse('Bb'), locks);
+    expect(next[1].bars[2].map(sym)).toEqual(variants[1].bars[2].map(sym));
   });
 });
 
