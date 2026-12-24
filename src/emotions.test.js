@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { rollWorld } from './worlds.js';
 import { tempoOf } from './tempo.js';
-import { applyEmotion, EMOTIONS, emotionLevel, MAX_EMOTION_STEPS, nextSwitchAt, undoEmotion } from './emotions.js';
+import { applyEmotion, changedBarIndexes, emotionChangedBars, EMOTIONS, emotionLevel, emotionsAtOriginal, MAX_EMOTION_STEPS, nextSwitchAt, undoEmotion } from './emotions.js';
 
 const idea = (id = 'aufbruch') => {
   const take = rollWorld(id, { bpm: 112, tonicPc: 0, random: () => 0.2 });
@@ -104,6 +104,29 @@ describe('emotional editing', () => {
     expect(next.take.bars).toEqual(start.bars);
   });
 
+  it('undoes an earlier feeling after another feeling was applied', () => {
+    const start = idea();
+    const sad = applyEmotion(start, 'melancholischer').take;
+    const both = applyEmotion(sad, 'hoffnungsvoller').take;
+    const undoneSad = undoEmotion(both, 'melancholischer');
+    expect(undoneSad.changed).toBe(true);
+    expect(emotionLevel(undoneSad.take, 'melancholischer')).toBe(0);
+    expect(emotionLevel(undoneSad.take, 'hoffnungsvoller')).toBe(1);
+    expect(undoneSad.take.bars).not.toEqual(start.bars);
+    const undoneHope = undoEmotion(undoneSad.take, 'hoffnungsvoller');
+    expect(undoneHope.changed).toBe(true);
+    expect(emotionLevel(undoneHope.take, 'hoffnungsvoller')).toBe(0);
+    expect(undoneHope.take.bars).toEqual(start.bars);
+  });
+
+  it('knows when undo has brought every feeling back to original', () => {
+    const start = idea();
+    expect(emotionsAtOriginal(start)).toBe(true);
+    const sad = applyEmotion(start, 'melancholischer').take;
+    expect(emotionsAtOriginal(sad)).toBe(false);
+    expect(emotionsAtOriginal(undoEmotion(sad, 'melancholischer').take)).toBe(true);
+  });
+
   it('undoes one step of a feeling and lets the next click choose another chord change', () => {
     const start = idea();
     const first = applyEmotion(start, 'melancholischer');
@@ -116,6 +139,32 @@ describe('emotional editing', () => {
     expect(again.changed).toBe(true);
     expect(again.take.bars).not.toEqual(first.take.bars);
     expect(again.take.program).toBe(start.program);
+  });
+
+  it('keeps every bar changed by successive feelings highlighted against the pre-emotion idea', () => {
+    const start = idea();
+    const sad = applyEmotion(start, 'melancholischer').take;
+    const both = applyEmotion(sad, 'vertraeumter').take;
+    const latest = changedBarIndexes(sad.bars, both.bars);
+    const cumulative = emotionChangedBars(both);
+    expect(cumulative).toEqual(changedBarIndexes(start.bars, both.bars));
+    expect(cumulative.length).toBeGreaterThan(0);
+    expect(latest.every((index) => cumulative.includes(index))).toBe(true);
+    const groovier = applyEmotion(both, 'grooviger').take;
+    expect(emotionChangedBars(groovier)).toEqual(cumulative);
+    expect(emotionChangedBars(undoEmotion(both, 'vertraeumter').take)).toEqual(changedBarIndexes(start.bars, sad.bars));
+    expect(emotionChangedBars(start)).toEqual([]);
+  });
+
+  it('reports which bars changed after an emotion step', () => {
+    const start = idea();
+    const next = applyEmotion(start, 'melancholischer');
+    const changed = changedBarIndexes(start.bars, next.take.bars);
+    expect(changed.length).toBeGreaterThan(0);
+    expect(changed.every((index) => JSON.stringify(start.bars[index]) !== JSON.stringify(next.take.bars[index]))).toBe(true);
+    expect(changedBarIndexes(start.bars, start.bars)).toEqual([]);
+    const groovier = applyEmotion(start, 'grooviger');
+    expect(changedBarIndexes(start.bars, groovier.take.bars)).toEqual([]);
   });
 
   it('keeps the current chord playing until the next chord or bar boundary', () => {

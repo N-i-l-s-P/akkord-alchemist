@@ -29,11 +29,22 @@ describe('playbar restore actions', () => {
     expect(html.indexOf('id="tiles"')).toBeLessThan(html.indexOf('id="scoreToggle"'));
     expect(html.indexOf('id="scoreToggle"')).toBeLessThan(html.indexOf('id="paper"'));
     expect(html.indexOf('id="paper"')).toBeLessThan(html.indexOf('id="fineTune"'));
+    expect(html).toMatch(/<details[^>]*id="scoreToggle"/);
+    expect(html).toContain('<summary>Score</summary>');
+    expect(html).toContain('jedes Gefühl hat drei Stufen');
+    expect(html).toContain('Geänderte Akkorde leuchten kurz im Grid');
+    expect(html).toContain('Rückgängig-Pfeil bleibt');
+    expect(html).toContain('<strong>Score</strong>');
+    expect(html).toContain('Eine neue Form ersetzt die vorige');
+    expect(html).not.toContain('Notenblatt anzeigen');
+    expect(html).not.toContain('Notenblatt ausblenden');
     expect(html).toContain('<summary>Expert</summary>');
     expect(html).toMatch(/id="variant"[^>]*hidden|hidden[^>]*id="variant"/);
     expect(html).toMatch(/id="tabHarmony"[^>]*hidden|hidden[^>]*id="tabHarmony"/);
     expect(html).toContain('id="tabSound"');
     expect(html).toContain('id="tabGroove"');
+    expect(html).toMatch(/id="tabForm"(?![^>]*hidden)/);
+    expect(html).not.toMatch(/id="tabForm"[^>]*hidden|hidden[^>]*id="tabForm"/);
     expect(html).not.toContain('Neuer Groove');
     expect(html).not.toContain('id="regroove"');
     expect(html).toContain('id="midiIn"');
@@ -41,6 +52,7 @@ describe('playbar restore actions', () => {
     expect(css).toMatch(/\.tools\{[^}]*gap:\s*18px/);
     expect(css).not.toMatch(/\.tools\{[^}]*justify-content:\s*space-between/);
     expect(css).not.toMatch(/#fineTune[^{]*\{[^}]*display:\s*none/);
+    expect(css).toMatch(/#scoreToggle>summary\{[^}]*color:\s*var\(--bronze\)/);
     expect(css).toMatch(/#keeperExtras\[hidden\][^{]*checkbox/);
     expect(css).not.toMatch(/keeper-fields>:not\(\.keeper-title\)/);
     expect(css).not.toMatch(/#keeperExtras\[hidden\][^{]*keeper-extra/);
@@ -202,6 +214,61 @@ describe('playbar restore actions', () => {
     expect(pdfClick).toContain('pdfBlobFor');
     expect(pdfClick).toContain('saveExportFiles');
     expect(pdfClick).not.toMatch(/\bprint\s*\(/);
+  });
+
+  it('keeps long song-form waveform ticks from collapsing to zero width', () => {
+    const css = readFileSync(new URL('./style.css', import.meta.url), 'utf8');
+    const discovery = readFileSync(new URL('./discovery.js', import.meta.url), 'utf8');
+    expect(discovery).toMatch(/waveformDense/);
+    expect(discovery).toMatch(/is-dense/);
+    expect(css).toMatch(/#discoveryBars\.is-dense/);
+    expect(css).toMatch(/#discoveryBars\.is-dense>div\{[^}]*min-width:\s*0/);
+    expect(css).toMatch(/#discoveryBars i\{[^}]*min-width:\s*0/);
+    expect(css).toMatch(/@media\(max-width:[^)]+\)\{[\s\S]*#discoveryBars\.is-dense>div\{gap:0\}/);
+  });
+
+  it('hides the loop light strip while a song form is playing', () => {
+    const ui = readFileSync(new URL('./ui.js', import.meta.url), 'utf8');
+    const sync = ui.slice(ui.indexOf('function beatStripWanted'), ui.indexOf('function syncPlaybar'));
+    expect(sync).toMatch(/hidden\s*=/);
+    expect(sync).toMatch(/<=\s*8/);
+  });
+
+  it('puts Songform in Expert and rebuilds from the eight-bar seed', () => {
+    const ui = readFileSync(new URL('./ui.js', import.meta.url), 'utf8');
+    const formPanel = html.slice(html.indexOf('id="formPanel"'), html.indexOf('id="soundPanel"'));
+    expect(html).toContain('>Songform</button>');
+    expect(formPanel).toContain('id="formId"');
+    expect(formPanel).not.toContain('id="buildForm"');
+    expect(formPanel).not.toContain('Form bauen');
+    expect(formPanel).not.toContain('id="formSections"');
+    expect(ui).toContain('formSeedBars');
+    expect(ui).toMatch(/\$\('formId'\)\.onchange/);
+    expect(ui).toMatch(/discovery\.formId[\s\S]*formMsg/);
+    expect(ui).toMatch(/function buildSongForm\([\s\S]*discovery\.bars/);
+    expect(ui).toMatch(/function buildSongForm\([\s\S]*hearNow/);
+    expect(ui).not.toContain('Diese Form wäre länger als 64 Takte');
+    expect(ui).not.toMatch(/formState\?\.material\?\.A \|\| variants\[current\]\.bars/);
+  });
+
+  it('keeps each emotion undo arrow until that feeling is back at original', () => {
+    const ui = readFileSync(new URL('./ui.js', import.meta.url), 'utf8');
+    const render = ui.slice(ui.indexOf('function renderEmotions('), ui.indexOf('function highlightChangedBars('));
+    expect(render).toMatch(/level\s*>\s*0/);
+    expect(render).not.toMatch(/latest === emotion\.id/);
+  });
+
+  it('lightly highlights grid bars changed by an emotion step', () => {
+    const ui = readFileSync(new URL('./ui.js', import.meta.url), 'utf8');
+    const css = readFileSync(new URL('./style.css', import.meta.url), 'utf8');
+    expect(ui).toContain('emotionChangedBars');
+    expect(ui).toMatch(/function highlightChangedBars\(/);
+    expect(ui).toMatch(/chooseEmotion\([\s\S]*emotionChangedBars/);
+    expect(ui).toMatch(/undoEmotionStep\([\s\S]*emotionChangedBars/);
+    expect(ui).toMatch(/function clearChangedHighlight\(/);
+    expect(ui).toMatch(/startProgress\([\s\S]*clearChangedHighlight/);
+    expect(ui).toMatch(/function undoEmotionStep\([\s\S]*emotionsAtOriginal[\s\S]*clearChangedHighlight/);
+    expect(css).toMatch(/#tiles \.tile\.changed/);
   });
 
   it('labels groove holds as Figur and Bass with a lock icon', () => {

@@ -155,6 +155,7 @@ summary:hover{color:var(--text)}
 #tiles .tile.on{outline:2px solid var(--copper);outline-offset:-2px;background:#2c211a}
 #tiles .tile.focus{box-shadow:inset 0 0 0 1px var(--copper)}
 #tiles .tile.locked{background:#2a2018}
+#tiles .tile.changed{background:#3a2b20;box-shadow:inset 0 0 0 1px #d4926acc}
 #tiles .tile .lock{
   flex:0 0 auto;
   padding:4px 6px;
@@ -201,7 +202,8 @@ button:disabled{opacity:.55;cursor:default}
 #discovery{margin-top:20px;text-align:center;padding:clamp(20px,6vh,60px) 0 12px;scroll-margin-bottom:calc(var(--footer-h) + 100px)}
 #emotionPanel{margin:8px 0 18px}
 #chordGrid{margin:0 0 8px}
-#scoreToggle{display:block;margin:0 0 8px}
+#scoreToggle{margin:0 0 8px}
+#scoreToggle>summary{cursor:pointer;color:var(--bronze);margin-bottom:12px}
 #paper{margin:0 0 18px}
 #discoveryName{font:700 clamp(1.7rem,4vw,2.6rem) 'Bricolage Grotesque',system-ui,sans-serif;color:var(--text)}
 #discovery .row{justify-content:center}
@@ -209,9 +211,11 @@ button:disabled{opacity:.55;cursor:default}
 .discovery-main{flex:1;min-width:0}
 #discoveryBars{display:flex;gap:6px;margin:0;min-width:0}
 #rememberIdea{flex:none;white-space:nowrap}
-#discoveryBars>div{display:flex;flex:1;gap:2px;align-items:center;height:clamp(60px,14vh,144px);color:var(--bronze);opacity:.55}
+#discoveryBars>div{display:flex;flex:1;gap:2px;align-items:center;min-width:0;height:clamp(60px,14vh,144px);color:var(--bronze);opacity:.55}
 #discoveryBars>div.on{color:var(--copper);opacity:1}
-#discoveryBars i{flex:1;background:currentColor;border-radius:2px;height:8%}
+#discoveryBars i{flex:1;min-width:0;background:currentColor;border-radius:2px;height:8%}
+#discoveryBars.is-dense{gap:2px}
+#discoveryBars.is-dense>div{gap:0;min-width:0}
 #discoveryBars .bass{height:46%}
 #discoveryBars .note{height:65%}
 #discoveryBars .accent{height:100%}
@@ -297,13 +301,12 @@ button:disabled{opacity:.55;cursor:default}
 #playerMsg{flex-basis:100%;margin:0}
 #playerMsg:empty{display:none}
 .tools{display:flex;gap:18px}
-.tools button,#scoreToggle,#clearSelection{border:0;border-radius:0;background:none;color:var(--muted);padding:9px 2px}
+.tools button,#clearSelection{border:0;border-radius:0;background:none;color:var(--muted);padding:9px 2px}
 .tools button{border-bottom:2px solid transparent;font-weight:600}
 .tools button[aria-selected=true]{border-color:var(--copper);color:var(--text)}
-.tools button:hover,#scoreToggle:hover,#clearSelection:hover{color:var(--copper)}
+.tools button:hover,#clearSelection:hover{color:var(--copper)}
 [role=tabpanel]{padding:16px 0}
 [role=tabpanel] .row:first-child{margin-top:0}
-#scoreToggle{margin-bottom:10px}
 #output{padding:12px 0}
 #keeperDialog #output{padding:12px 0 0}
 #output>.row,#output h2{margin:0}
@@ -382,6 +385,8 @@ textarea{width:100%;box-sizing:border-box;font:13px/1.5 ui-monospace,monospace}
   .beat-strip{gap:3px}
   #rememberIdea{width:100%}
   #discoveryBars>div{gap:1px}
+  #discoveryBars.is-dense{gap:1px}
+  #discoveryBars.is-dense>div{gap:0}
   .beat-strip>div{gap:1px}
   #transport.simple{flex-wrap:wrap}
   #transport.simple .playbar-meta{display:none}

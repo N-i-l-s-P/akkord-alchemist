@@ -38,9 +38,33 @@ const DENSE = [
   { up: 'x-x--x-x', alt: 'x--xx-x-', fill: 'xx-x-x-x', bass: 'R-F-R-A-', dyn: '!mf!' },
   { up: 'xx-x-x-x', alt: 'x-x-x-xx', fill: 'x-xx-x-x', bass: 'R-R-R-F-', dyn: '!f!' },
 ];
+function barSignature(bar) {
+  return (bar || []).map((chord) => `${chord.root}:${chord.q || ''}:${chord.bass ?? ''}`).join(' ');
+}
+
+export function changedBarIndexes(before, after) {
+  const count = Math.max(before?.length || 0, after?.length || 0);
+  const changed = [];
+  for (let i = 0; i < count; i++) {
+    if (barSignature(before?.[i]) !== barSignature(after?.[i])) changed.push(i);
+  }
+  return changed;
+}
+
+export function emotionChangedBars(take) {
+  const baseline = take?.emotionTrail?.[0]?.bars;
+  if (!baseline) return [];
+  return changedBarIndexes(baseline, take.bars);
+}
+
 export function emotionLevel(take, id) {
   const level = Number(take?.emotions?.[id]);
   return Number.isInteger(level) ? Math.max(0, Math.min(MAX_EMOTION_STEPS, level)) : 0;
+}
+
+export function emotionsAtOriginal(take) {
+  if ((take?.emotionTrail || []).length) return false;
+  return EMOTIONS.every((item) => emotionLevel(take, item.id) === 0);
 }
 
 function cloneTake(take) {
@@ -149,23 +173,43 @@ export function applyEmotion(take, id) {
   return { take: next, changed: true, level: target };
 }
 
-export function undoEmotion(take, id) {
-  const trail = take.emotionTrail || [];
-  const last = trail[trail.length - 1];
-  if (!last || last.id !== id) return { take, changed: false, level: emotionLevel(take, id) };
-  const next = cloneTake(take);
-  next.bars = last.bars.map((bar) => cloneBar(bar));
-  next.groove = last.groove ? last.groove.map((sec) => ({ ...sec })) : next.groove;
-  next.movement = last.movement ?? next.movement;
-  next.emotions = { ...last.emotions };
-  next.emotionSkip = { ...last.emotionSkip, [id]: (Number(last.emotionSkip?.[id]) || 0) + 1 };
-  next.emotionTrail = trail.slice(0, -1).map((entry) => ({
+function cloneTrail(trail) {
+  return (trail || []).map((entry) => ({
     ...entry,
     bars: entry.bars.map((bar) => cloneBar(bar)),
     groove: entry.groove ? entry.groove.map((sec) => ({ ...sec })) : null,
+    emotions: { ...(entry.emotions || {}) },
+    emotionSkip: { ...(entry.emotionSkip || {}) },
   }));
+}
+
+function restoreTrailEntry(take, entry, id) {
+  const next = cloneTake(take);
+  next.bars = entry.bars.map((bar) => cloneBar(bar));
+  next.groove = entry.groove ? entry.groove.map((sec) => ({ ...sec })) : next.groove;
+  next.movement = entry.movement ?? next.movement;
+  next.emotions = { ...entry.emotions };
+  next.emotionSkip = { ...entry.emotionSkip, [id]: (Number(entry.emotionSkip?.[id]) || 0) + 1 };
+  return next;
+}
+
+export function undoEmotion(take, id) {
+  const trail = take.emotionTrail || [];
+  const index = trail.map((entry) => entry.id).lastIndexOf(id);
+  if (index < 0) return { take, changed: false, level: emotionLevel(take, id) };
+  const next = restoreTrailEntry(take, trail[index], id);
+  next.emotionTrail = cloneTrail(trail.slice(0, index));
   paint(next);
-  return { take: next, changed: true, level: emotionLevel(next, id) };
+  if (index === trail.length - 1) {
+    return { take: next, changed: true, level: emotionLevel(next, id) };
+  }
+  let rebuilt = next;
+  for (const entry of trail.slice(index + 1)) {
+    const applied = applyEmotion(rebuilt, entry.id);
+    rebuilt = applied.changed ? applied.take : rebuilt;
+  }
+  rebuilt.emotionSkip = { ...rebuilt.emotionSkip, [id]: next.emotionSkip[id] };
+  return { take: rebuilt, changed: true, level: emotionLevel(rebuilt, id) };
 }
 
 // The current chord keeps sounding. The prepared take enters at its end.

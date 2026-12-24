@@ -3,8 +3,8 @@ import { MAX_BARS, MAX_CHORDS_PER_BAR, clampBar, clampChords, parse, pcOf, sym, 
 import { rememberWorlds, rollWorld } from './worlds.js';
 import { discoveryChanged, heardDiscovery, keepDiscovery, previousDiscovery, rememberStart, renderDiscovery, setupWorldChoices } from './discovery.js';
 import { atTempo, offsetAtTempo, tempoOf } from './tempo.js';
-import { loopRestartAt, musicalLoopSeconds, wrapHeardSeconds } from './loop.js';
-import { applyEmotion, EMOTIONS, emotionLevel, MAX_EMOTION_STEPS, nextSwitchAt, undoEmotion } from './emotions.js';
+import { advanceHighlightAge, highlightLoopDone, loopRestartAt, musicalLoopSeconds, wrapHeardSeconds } from './loop.js';
+import { applyEmotion, emotionChangedBars, EMOTIONS, emotionLevel, emotionsAtOriginal, MAX_EMOTION_STEPS, nextSwitchAt, undoEmotion } from './emotions.js';
 import { createReturnPoints, draftPreview, exportContext, heardGrid, repeatsEditTap } from './workbench.js';
 import {
   LIBRARY_KEY,
@@ -39,7 +39,7 @@ import {
   renameKeeper,
   setSelected,
 } from './keeper.js';
-import { FORM_CATALOG, assembleForm, formFits, sectionPlan } from './form.js';
+import { FORM_CATALOG, assembleForm, formFits, formSeedBars, sectionPlan } from './form.js';
 import { zipStore } from './zip.js';
 import { rgbPagesToPdf } from './pdf.js';
 import { applyBarLocks, cloneBar, mergeProgressionWithLocks, pruneLocks, replaceUnlockedBar } from './locks.js';
@@ -77,6 +77,9 @@ let soundingBpm = 72;
 let pausedBeats = 0;
 let tempoTimer;
 let emotionTimer = 0;
+let changedHighlightAge = 0;
+let changedHighlightHeard = 0;
+let changedHighlightOn = false;
 let switchTimer = 0;
 let editEmotions = {};
 let editEmotionSkip = {};
@@ -675,9 +678,18 @@ function syncBarLabel() {
   $('playBars').textContent = bars ? `Takt ${Math.min(Math.max(playBar, 1), bars)} von ${bars}` : '';
 }
 
+function beatStripWanted(bars = activeTake()?.bars?.length || 0) {
+  return bars > 0 && bars <= 8;
+}
+
 function renderBeatStrip(bars = activeTake()?.bars?.length || 0) {
   const strip = $('beatStrip');
   if (!strip) return;
+  strip.hidden = !beatStripWanted(bars);
+  if (strip.hidden) {
+    strip.replaceChildren();
+    return;
+  }
   const count = Math.max(0, bars);
   const beats = count * 4;
   if (strip.childElementCount === count && strip.querySelectorAll('i').length === beats) return;
@@ -697,6 +709,7 @@ function syncBeatStrip(seconds = 0, lit = false) {
   const strip = $('beatStrip');
   if (!strip) return;
   renderBeatStrip();
+  if (strip.hidden) return;
   const dots = strip.querySelectorAll('i');
   const current = lit && dots.length
     ? Math.min(dots.length - 1, Math.floor(seconds * soundingBpm / 60))
@@ -762,6 +775,7 @@ function startProgress() {
     const seconds = heardSeconds();
     const ratio = Math.min(1, seconds / playDuration);
     if ($('playProgress')) $('playProgress').style.width = `${ratio * 100}%`;
+    followChangedHighlight(seconds);
     if (discovery) syncBeatStrip(seconds, audioTarget === 'play');
     if (discovery) {
       const step = Math.min(discovery.bars.length * 8 - 1, Math.floor(seconds * soundingBpm / 30));
@@ -832,9 +846,10 @@ function clearWorkbench() {
   $('welcome').hidden = false;
   $('output').hidden = true;
   $('paper').hidden = true;
-  if ($('scoreToggle')) $('scoreToggle').hidden = true;
-  $('scoreToggle')?.setAttribute('aria-expanded', 'false');
-  if ($('scoreToggle')) $('scoreToggle').textContent = 'Notenblatt anzeigen';
+  if ($('scoreToggle')) {
+    $('scoreToggle').hidden = true;
+    $('scoreToggle').open = false;
+  }
   $('abc').value = '';
   $('chords').value = '';
   $('undoDraft').hidden = true;
@@ -843,7 +858,8 @@ function clearWorkbench() {
   view = null;
   playView = null;
   fillVariantSelect();
-  renderFormSections();
+  if ($('formId')) $('formId').value = '';
+  if ($('formMsg')) $('formMsg').textContent = '';
   syncPlaybar();
   openArea(null);
 }
@@ -993,12 +1009,13 @@ function captureWorkbench(name) {
     ...liveBriefs,
     chordsText: sourceText,
     formId: formState?.formId || '',
+    formSeed: (discovery?.formSeed || formState?.material?.A || []).map((bar) => cloneBar(bar)),
     formMaterial: formState?.material
       ? Object.fromEntries(
           Object.entries(formState.material).map(([k, bars]) => [k, bars.map((bar) => cloneBar(bar))]),
         )
       : null,
-    sectionLocks: formState?.sectionLocks ? [...formState.sectionLocks] : [],
+    sectionLocks: [],
   };
 }
 
@@ -1070,21 +1087,21 @@ function restoreWorkbench(item, switching = true) {
     return;
   }
   if (item.formId && item.formMaterial) {
-    $('formId').value = item.formId;
+    if ($('formId')) $('formId').value = item.formId;
     formState = {
       formId: item.formId,
       material: Object.fromEntries(
         Object.entries(item.formMaterial).map(([k, bars]) => [k, bars.map((bar) => cloneBar(bar))]),
       ),
-      sectionLocks: new Set(item.sectionLocks || []),
+      sectionLocks: new Set(),
     };
   } else {
     formState = null;
+    if ($('formId')) $('formId').value = '';
   }
   focusBar = -1;
   fillVariantSelect();
   show(current, item.abc, adoptView);
-  renderFormSections();
   if (item.abc && item.briefText != null) liveBriefs.briefText = item.briefText;
   if (item.abc && item.ideaText != null) liveBriefs.ideaText = item.ideaText;
   if (switching) {
@@ -1130,110 +1147,83 @@ function materialForForm(formId, material) {
   return sections;
 }
 
-function applyFormBars(form) {
-  variants = [
-    {
-      name: form.name,
-      text: 'Songform. Abschnitt sperren oder neu würfeln.',
-      bars: form.bars.map((bar) => cloneBar(bar)),
-    },
-  ];
-  original = firstChords(form.bars);
-  current = 0;
-  locks = pruneLocks(locks, form.bars.length);
-  if ($('chords').value === sourceText) $('chords').value = original.map(sym).join(', ');
-  sourceText = original.map(sym).join(', ');
-  focusBar = -1;
-  fillVariantSelect();
-  show(0);
+function currentFormSeed() {
+  return formSeedBars({
+    currentBars: discovery?.bars || variants[current]?.bars,
+    seedBars: discovery?.formSeed || formState?.material?.A,
+    startBars: discovery?.start?.bars || original,
+  });
 }
 
-function renderFormSections() {
-  const box = $('formSections');
-  if (!box) return;
-  if (!formState) {
-    box.replaceChildren();
-    return;
+function writeFormBars(bars, formId, seed) {
+  const nextBars = bars.map((bar) => cloneBar(bar));
+  variants = [
+    {
+      name: variants[current]?.name || discovery?.name || 'Idee',
+      text: formId ? 'Songform.' : variants[current]?.text || '',
+      bars: nextBars,
+      worldId: variants[current]?.worldId || discovery?.variants?.[0]?.worldId,
+    },
+  ];
+  current = 0;
+  locks = pruneLocks(locks, nextBars.length);
+  sourceText = firstChords(nextBars).map(sym).join(', ');
+  if ($('chords')) $('chords').value = sourceText;
+  if (discovery) {
+    discovery.bars = nextBars.map((bar) => cloneBar(bar));
+    discovery.formId = formId || '';
+    discovery.formSeed = seed.map((bar) => cloneBar(bar));
+    discovery.formMaterial = formState?.material
+      ? Object.fromEntries(
+          Object.entries(formState.material).map(([k, section]) => [k, section.map((bar) => cloneBar(bar))]),
+        )
+      : null;
+    if (!formId) {
+      delete discovery.formSeed;
+      discovery.formMaterial = null;
+    }
+    if (discovery.variants?.[0]) discovery.variants[0].bars = discovery.bars.map((bar) => cloneBar(bar));
+    discovery.abc = toABC({ name: discovery.name, bars: discovery.bars }, discovery);
+    discovery.chordsText = sourceText;
+    const index = throws.indexOf(discovery);
+    if (index >= 0) throws[index] = discovery;
+    hearSource = 'edit';
+    renderDiscovery(discovery, true);
+    renderTiles(discovery);
+    refreshScore();
+    refreshDiscoveryBriefs(true);
+    syncExport();
+    syncPlaybar();
+    hearNow(discovery);
+  } else {
+    show(0);
+    hearNow(liveHearItem());
   }
-  const assembled = assembleForm(formState.formId, materialForForm(formState.formId, formState.material));
-  box.replaceChildren(
-    ...assembled.sections.map((sec, i) => {
-      const row = document.createElement('div');
-      row.className = 'form-row';
-      const locked = formState.sectionLocks.has(String(i));
-      const lock = document.createElement('button');
-      lock.type = 'button';
-      lock.className = 'lock';
-      lock.setAttribute('aria-pressed', locked ? 'true' : 'false');
-      lock.textContent = locked ? '◆' : '◇';
-      lock.title = locked ? 'Abschnitt entsperren' : 'Abschnitt sperren';
-      lock.addEventListener('click', () => {
-        if (formState.sectionLocks.has(String(i))) formState.sectionLocks.delete(String(i));
-        else formState.sectionLocks.add(String(i));
-        renderFormSections();
-      });
-      const label = document.createElement('span');
-      label.textContent =
-        sec.label + ' · Takt ' + (sec.start + 1) + '–' + (sec.start + sec.length);
-      const reroll = document.createElement('button');
-      reroll.type = 'button';
-      reroll.textContent = 'Neu';
-      reroll.disabled = locked;
-      reroll.addEventListener('click', () => rerollFormSection(i));
-      row.append(lock, label, reroll);
-      return row;
-    }),
-  );
+  queueSave();
+}
+
+function restoreFormSeed() {
+  const seed = currentFormSeed();
+  if (!seed.length) return;
+  formState = null;
+  writeFormBars(seed, '', seed);
+  if ($('formMsg')) $('formMsg').textContent = '';
 }
 
 function buildSongForm() {
-  if (!requireVariants('Form bauen')) return;
-  const formId = $('formId')?.value || 'loop';
-  const base = formState?.material?.A || variants[current].bars;
-  const sectionLen = base.length;
-  if (!formFits(formId, sectionLen)) {
-    $('formMsg').textContent = 'Diese Form wäre länger als 64 Takte. Kürzere Folge wählen.';
+  const formId = $('formId')?.value;
+  if (!formId) {
+    restoreFormSeed();
     return;
   }
-  const prev = formState?.material;
-  const locksSet = formState?.formId === formId ? formState.sectionLocks : new Set();
-  const next = freshMaterial(base);
-  if (prev) {
-    for (const key of Object.keys(next)) {
-      const keep = [...locksSet].some((idx) => {
-        const assembled = assembleForm(formState.formId, materialForForm(formState.formId, prev));
-        return assembled.sections[+idx]?.key === key || assembled.sections[+idx]?.label === key;
-      });
-      if (keep && prev[key]) next[key] = prev[key].map((bar) => cloneBar(bar));
-    }
-    if ([...locksSet].length && prev.A) next.A = prev.A.map((bar) => cloneBar(bar));
-  }
-  formState = { formId, sectionLen, material: next, sectionLocks: locksSet };
+  if (!discovery && !variants[current]) return;
+  const seed = currentFormSeed();
+  if (!seed.length || !formFits(formId, seed.length)) return;
+  const next = freshMaterial(seed);
+  formState = { formId, sectionLen: seed.length, material: next, sectionLocks: new Set() };
   const form = assembleForm(formId, materialForForm(formId, next));
-  applyFormBars(form);
-  rememberThrow();
-  renderFormSections();
-  $('formMsg').textContent = form.name + ' gebaut · ' + form.bars.length + ' Takte.';
-}
-
-function rerollFormSection(index) {
-  if (!formState) return;
-  if (formState.sectionLocks.has(String(index))) {
-    $('formMsg').textContent = 'Gesperrter Abschnitt bleibt.';
-    return;
-  }
-  const assembled = assembleForm(formState.formId, materialForForm(formState.formId, formState.material));
-  const sec = assembled.sections[index];
-  if (!sec) return;
-  const key = formState.material[sec.label] ? sec.label : sec.key;
-  const rebuilt = freshMaterial(formState.material.A);
-  formState.material[key] = (rebuilt[key] || rebuilt[sec.key] || rebuilt.B).map((bar) => cloneBar(bar));
-  if (key === 'A') formState.material.A = rebuilt["A'"].map((bar) => cloneBar(bar));
-  const form = assembleForm(formState.formId, materialForForm(formState.formId, formState.material));
-  applyFormBars(form);
-  rememberThrow();
-  renderFormSections();
-  $('formMsg').textContent = sec.label + ' neu gewürfelt.';
+  writeFormBars(form.bars, formId, seed);
+  if ($('formMsg')) $('formMsg').textContent = form.name + ' · ' + form.bars.length + ' Takte.';
 }
 
 function placeExport() {
@@ -1585,7 +1575,6 @@ function renderEmotions() {
   const box = $('emotionChoices');
   if (!box) return;
   const state = emotionState();
-  const latest = state.emotionTrail.at(-1)?.id;
   const ready = !!(discovery || variants[current]);
   box.replaceChildren(...EMOTIONS.map((emotion) => {
     const level = emotionLevel({ emotions: state.emotions }, emotion.id);
@@ -1601,7 +1590,7 @@ function renderEmotions() {
     button.append(step);
     button.onclick = () => chooseEmotion(emotion.id);
     wrap.append(button);
-    if (latest === emotion.id) {
+    if (level > 0) {
       const undo = document.createElement('button');
       undo.type = 'button';
       undo.className = 'emotion-undo';
@@ -1617,6 +1606,31 @@ function renderEmotions() {
     }
     return wrap;
   }));
+}
+
+function clearChangedHighlight() {
+  changedHighlightOn = false;
+  changedHighlightAge = 0;
+  changedHighlightHeard = 0;
+  for (const tile of document.querySelectorAll('#tiles .tile.changed')) tile.classList.remove('changed');
+}
+
+function highlightChangedBars(indexes) {
+  clearChangedHighlight();
+  for (const index of indexes || []) {
+    document.querySelector(`#tiles .tile[data-bar="${index}"]`)?.classList.add('changed');
+  }
+  if (!indexes?.length) return;
+  changedHighlightOn = true;
+  changedHighlightHeard = playing ? heardSeconds() : 0;
+}
+
+function followChangedHighlight(seconds) {
+  if (!changedHighlightOn) return;
+  const loop = playLoopSeconds || playDuration || 0;
+  changedHighlightAge = advanceHighlightAge(changedHighlightAge, changedHighlightHeard, seconds, loop);
+  changedHighlightHeard = seconds;
+  if (highlightLoopDone(changedHighlightAge, loop)) clearChangedHighlight();
 }
 
 function chooseEmotion(id) {
@@ -1641,6 +1655,7 @@ function chooseEmotion(id) {
     hearSource = 'edit';
     applyDiscoveryEmotion(result.take);
   } else applyEmotionTake(result.take);
+  highlightChangedBars(emotionChangedBars(result.take));
   $('emotionMsg').textContent = `${emotion.label} · Stufe ${result.level}. Der Wechsel kommt beim nächsten Akkord.`;
   hearEmotionSoon(result.take);
 }
@@ -1698,6 +1713,8 @@ function undoEmotionStep(id) {
     hearSource = 'edit';
     applyDiscoveryEmotion(result.take);
   } else applyEmotionTake(result.take);
+  if (emotionsAtOriginal(result.take)) clearChangedHighlight();
+  else highlightChangedBars(emotionChangedBars(result.take));
   $('emotionMsg').textContent = `${emotion.label} zurückgenommen. Ein neuer Klick kann eine andere Variante bringen.`;
   hearEmotionSoon(result.take);
 }
@@ -1825,6 +1842,7 @@ function generate(mode) {
     }
     ensureGroove();
     formState = null;
+    if ($('formId')) $('formId').value = '';
     focusBar = -1;
     fillVariantSelect();
     show(remix ? current || 1 : 0);
@@ -1833,7 +1851,6 @@ function generate(mode) {
       enterWorkbench();
     }
     rememberThrow();
-    renderFormSections();
     return truncated
       ? `Auf ${MAX_BARS} Takte gekürzt (${dropped} verworfen).`
       : true;
@@ -2430,7 +2447,7 @@ function openArea(area) {
   $('emotionPanel').hidden = !discovery && !variants.length;
   if ($('chordGrid')) $('chordGrid').hidden = !discovery && !variants.length;
   if ($('scoreToggle')) $('scoreToggle').hidden = !discovery && !variants.length;
-  $('paper').hidden = $('workbench').hidden || $('scoreToggle').getAttribute('aria-expanded') !== 'true';
+  $('paper').hidden = $('workbench').hidden || !$('scoreToggle')?.open;
   for (const [id, trigger] of [['composer', 'editSequence']]) {
     $(id).hidden = area !== id;
     $(trigger).setAttribute('aria-expanded', String(area === id));
@@ -2510,6 +2527,20 @@ function showDiscovery(take) {
   if ($('lage') && discovery.lage) $('lage').value = discovery.lage;
   if (discovery.movement) $('pat').value = discovery.movement;
   if (discovery.groove) restoreGroove(discovery.groove);
+  formState = discovery.formId && discovery.formMaterial
+    ? {
+        formId: discovery.formId,
+        material: Object.fromEntries(
+          Object.entries(discovery.formMaterial).map(([k, bars]) => [k, bars.map((bar) => cloneBar(bar))]),
+        ),
+        sectionLocks: new Set(),
+      }
+    : null;
+  if ($('formId')) $('formId').value = discovery.formId || '';
+  if ($('formMsg')) {
+    const form = FORM_CATALOG.find((item) => item.id === discovery.formId);
+    $('formMsg').textContent = form ? form.label + ' · ' + discovery.bars.length + ' Takte.' : '';
+  }
   editBpm = tempoOf(discovery);
   openArea(null);
   renderDiscovery(discovery, !!variants.length);
@@ -2726,13 +2757,11 @@ function setupWorkbench() {
       selectTool(next);
     };
   });
-  $('scoreToggle').onclick = () => {
-    $('paper').hidden = !$('paper').hidden;
-    $('scoreToggle').setAttribute('aria-expanded', String(!$('paper').hidden));
-    $('scoreToggle').textContent = $('paper').hidden ? 'Notenblatt anzeigen' : 'Notenblatt ausblenden';
+  $('scoreToggle').addEventListener('toggle', () => {
+    $('paper').hidden = !$('scoreToggle').open;
     refreshScore();
     followVisibleScore();
-  };
+  });
   $('chords').oninput = () => {
     if (audioTarget === 'previewDraft') stop();
     $('draftMsg').textContent = '';
@@ -2903,7 +2932,7 @@ export async function init() {
   fillSelect($('grooveChar'), CHARACTERS, { empty: false });
   fillSelect($('groovePlay'), SPIELWEISEN, { empty: false });
   fillSelect($('grooveBass'), BASS_STYLES, { empty: false });
-  if ($('formId')) fillSelect($('formId'), FORM_CATALOG, { empty: false });
+  if ($('formId')) fillSelect($('formId'), FORM_CATALOG, { empty: true });
 
   $('midiIn').onclick = () => $('midiFile').click();
   $('midiFile').onchange = async () => {
@@ -3221,7 +3250,7 @@ export async function init() {
     $('keeperMsg').textContent = `${saved.name} ist gespeichert. Den Namen kannst du hier ändern.`;
   });
 
-  $('buildForm')?.addEventListener('click', () => buildSongForm());
+  if ($('formId')) $('formId').onchange = () => buildSongForm();
 
   await bootSessions();
   setupWorlds();

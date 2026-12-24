@@ -35,6 +35,12 @@ function cloneBars(bars) {
   return (bars || []).map((bar) => clampBar(bar));
 }
 
+export function formSeedBars({ currentBars, seedBars, startBars } = {}) {
+  if (seedBars?.length) return cloneBars(seedBars);
+  if (startBars?.length && (currentBars?.length || 0) > startBars.length) return cloneBars(startBars);
+  return cloneBars(currentBars);
+}
+
 export function assembleForm(formId, sections) {
   const form = formById(formId);
   const plan = sectionPlan(formId);

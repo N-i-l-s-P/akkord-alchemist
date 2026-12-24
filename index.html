@@ -31,9 +31,10 @@
    <li><strong>Entdecken</strong> — wähle eine Klangwelt oder „Überrasch mich“. „Noch eine Idee“ bleibt in dieser Klangwelt. „Vorige Idee“ holt einen früheren Vorschlag zurück.</li>
    <li><strong>Herz</strong> — speichere die angezeigte Idee, zum Beispiel „Mitternacht 01“. Die Musik läuft weiter und du kannst weitere Ideen sammeln.</li>
    <li><strong>Meine Ideen</strong> — höre deine gespeicherten Ideen an und verschmelze zwei davon zufällig. Unter „Export“ wählst du Ideen für den Export aus.</li>
-   <li><strong>Gefühle</strong> — verändere die Idee mit Gefühlen wie „Melancholischer“. Der Loop läuft weiter, der Wechsel kommt beim nächsten Akkord. Danach kannst du Original und die geänderte Fassung vergleichen.</li>
+   <li><strong>Gefühle</strong> — jedes Gefühl hat drei Stufen. Der Loop läuft weiter, der Wechsel kommt beim nächsten Akkord. Geänderte Akkorde leuchten kurz im Grid. Der Rückgängig-Pfeil bleibt, bis das Gefühl wieder unverändert ist. Danach kannst du Original und die geänderte Fassung vergleichen.</li>
    <li><strong>Grid</strong> — die Akkorde stehen unter den Gefühlen. Doppelklick ändert einen Takt, das Schloss hält ihn.</li>
-   <li><strong>Expert</strong> — Klang und Groove ändern sich sofort, der Loop läuft weiter. Das Tempo bleibt in der Playbar.</li>
+   <li><strong>Score</strong> — klappt unter dem Grid auf. Der Playhead folgt der sichtbaren Partitur.</li>
+   <li><strong>Expert</strong> — Klang, Groove und Songform ändern sich sofort, der Loop läuft weiter. Eine neue Form ersetzt die vorige. Das Tempo bleibt in der Playbar.</li>
    <li><strong>Original</strong> — das Herz speichert genau die Fassung, die gerade spielt.</li>
    <li><strong>Session</strong> — jede Session enthält eigene Ideen und eine Bearbeitung. „Neue Session“ speichert die aktuelle und startet leer.</li>
    <li><strong>Sicherung</strong> — der Browser speichert automatisch. Zusätzlich kannst du eine Session als Datei sichern oder wieder einspielen.</li>
@@ -88,8 +89,10 @@
   <p class="hint grid-help">Schloss sperrt den Takt · Klick zum Hören · Doppelklick zum Ändern</p>
   <p id="tileMsg" role="status"></p>
  </section>
- <button type="button" id="scoreToggle" hidden aria-expanded="false" aria-controls="paper">Notenblatt anzeigen</button>
- <div id="paper" hidden></div>
+ <details id="scoreToggle" hidden>
+  <summary>Score</summary>
+  <div id="paper" hidden></div>
+ </details>
  <div id="composer" hidden>
  <div class="section-head">
   <h2>Eigene Akkordfolge</h2>
@@ -142,7 +145,7 @@
   <button role="tab" id="tabHarmony" aria-selected="false" aria-controls="harmonyPanel" hidden>Harmonie</button>
   <button role="tab" id="tabSound" aria-selected="true" aria-controls="soundPanel">Klang</button>
   <button role="tab" id="tabGroove" aria-selected="false" aria-controls="groovePanel" tabindex="-1">Groove</button>
-  <button role="tab" id="tabForm" aria-selected="false" aria-controls="formPanel" tabindex="-1" hidden>Songform</button>
+  <button role="tab" id="tabForm" aria-selected="false" aria-controls="formPanel" tabindex="-1">Songform</button>
  </div>
 <section id="harmonyPanel" role="tabpanel" aria-labelledby="tabHarmony" hidden>
  <p class="hint">Wirkt beim nächsten Wurf. Gesperrte Takte bleiben erhalten.</p>
@@ -181,12 +184,10 @@
 </section>
 
 <section id="formPanel" role="tabpanel" aria-labelledby="tabForm" hidden>
-  <p class="hint">Baue aus deinem Entwurf eine längere Form. Danach kannst du einzelne Abschnitte sperren oder neu würfeln.</p>
+  <p class="hint">Die gewählte Form ersetzt die vorige und bleibt bei der aktuellen Idee.</p>
   <div class="row">
    <label>Form<select id="formId" aria-label="Songform"></select></label>
-   <button type="button" class="main" id="buildForm">Form bauen</button>
   </div>
-  <div id="formSections" class="form-sections"></div>
   <p id="formMsg" class="hint" role="status"></p>
 </section>
 

@@ -32,6 +32,9 @@ function cloneTake(item) {
       ]),
     );
   }
+  if (item.formSeed) {
+    next.formSeed = item.formSeed.map((bar) => (bar || []).map((c) => ({ ...c })));
+  }
   return next;
 }
 

@@ -54,6 +54,15 @@ export function setupWorldChoices(start) {
   }
 }
 
+export function groovePartAt(groove, barIndex) {
+  if (!groove?.length) return null;
+  return groove[Math.floor(barIndex / 4) % groove.length];
+}
+
+export function waveformDense(barCount) {
+  return (Number(barCount) || 0) > 8;
+}
+
 export function renderDiscovery(take, hasEdit) {
   $('discovery').hidden = !take;
   $('welcome').hidden = !!take || hasEdit;
@@ -61,7 +70,7 @@ export function renderDiscovery(take, hasEdit) {
   if ($('emotionPanel')) $('emotionPanel').hidden = !take && !hasEdit;
   if ($('chordGrid')) $('chordGrid').hidden = !take && !hasEdit;
   if ($('scoreToggle')) $('scoreToggle').hidden = !take && !hasEdit;
-  $('paper').hidden = (!take && !hasEdit) || $('scoreToggle')?.getAttribute('aria-expanded') !== 'true';
+  $('paper').hidden = (!take && !hasEdit) || !$('scoreToggle')?.open;
   $('backToEdit').hidden = true;
   $('changeWorld').hidden = !take && !hasEdit;
   $('changeWorld').setAttribute('aria-expanded', 'false');
@@ -71,9 +80,10 @@ export function renderDiscovery(take, hasEdit) {
   }
   if (!take) return;
   $('discoveryName').textContent = take.name;
+  $('discoveryBars').classList.toggle('is-dense', waveformDense(take.bars.length));
   // Show actual eighth-note attacks, not random equalizer heights.
   $('discoveryBars').replaceChildren(...take.bars.map((_, i) => {
-    const part = take.groove[Math.floor(i / 4)];
+    const part = groovePartAt(take.groove, i);
     const upper = [part.up, part.alt, part.up, part.fill][i % 4];
     const bar = document.createElement('div');
     for (let k = 0; k < 8; k++) {

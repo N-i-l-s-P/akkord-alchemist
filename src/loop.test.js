@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loopRestartAt, musicalLoopSeconds, wrapHeardSeconds } from './loop.js';
+import { advanceHighlightAge, highlightLoopDone, loopRestartAt, musicalLoopSeconds, wrapHeardSeconds } from './loop.js';
 
 describe('seamless loop timing', () => {
   it('restarts at the score length instead of the synth fade tail', () => {
@@ -18,5 +18,12 @@ describe('seamless loop timing', () => {
     expect(wrapHeardSeconds(4.8, 4.8, true)).toBe(0);
     expect(wrapHeardSeconds(4.95, 4.8, true)).toBeCloseTo(0.15);
     expect(wrapHeardSeconds(4.95, 4.8, false)).toBe(4.95);
+  });
+
+  it('ends a change highlight after one full musical loop, even across the wrap', () => {
+    expect(advanceHighlightAge(0, 4.2, 4.6, 4.8)).toBeCloseTo(0.4);
+    expect(advanceHighlightAge(0.4, 4.6, 0.2, 4.8)).toBeCloseTo(0.8);
+    expect(highlightLoopDone(4.79, 4.8)).toBe(false);
+    expect(highlightLoopDone(4.8, 4.8)).toBe(true);
   });
 });

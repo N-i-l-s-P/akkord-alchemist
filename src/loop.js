@@ -23,3 +23,17 @@ export function wrapHeardSeconds(raw, loopSeconds, looping) {
   if (!looping || !(loop > 0) || seconds < loop) return seconds;
   return seconds % loop;
 }
+
+export function advanceHighlightAge(age, previous, current, loopSeconds) {
+  const loop = Number(loopSeconds) || 0;
+  const prev = Number(previous) || 0;
+  const now = Number(current) || 0;
+  if (!(loop > 0)) return Number(age) || 0;
+  const delta = now >= prev ? now - prev : (loop - prev) + now;
+  return (Number(age) || 0) + Math.max(0, delta);
+}
+
+export function highlightLoopDone(age, loopSeconds) {
+  const loop = Number(loopSeconds) || 0;
+  return loop > 0 && (Number(age) || 0) >= loop - 0.005;
+}
