@@ -8,6 +8,8 @@ import {
   keeperStatus,
   lastThrows,
   mergeKeepers,
+  mixKeepers,
+  pickMergePair,
   parseStore,
   pushThrow,
   renameKeeper,
@@ -112,6 +114,21 @@ describe('renameKeeper', () => {
     expect(next[1].name).toBe('Strophe');
     expect(list[0].name).toBe('Refrain');
   });
+
+  it('carries the new name into notes, origin and a colliding title', () => {
+    const origin = item('origin', { name: 'Mitternacht 01', abc: 'X:1\nT:Mitternacht 01\nK:C\nC' });
+    const list = [
+      { ...item('a', { name: 'Mitternacht 01', abc: 'X:1\nT:Mitternacht 01\nK:C\nC' }), origin },
+      item('b', { name: 'Nachtfahrt' }),
+    ];
+    const next = renameKeeper(list, 'a', 'Nachtfahrt');
+    expect(next[0].name).toBe('Nachtfahrt · 2');
+    expect(next[0].abc).toContain('T:Nachtfahrt · 2\n');
+    expect(next[0].origin.name).toBe('Nachtfahrt · 2');
+    expect(next[0].origin.abc).toContain('T:Nachtfahrt · 2\n');
+    expect(next[1].name).toBe('Nachtfahrt');
+    expect(keeperStatus(next, origin)).toBe('saved');
+  });
 });
 
 describe('assignCompare', () => {
@@ -157,6 +174,48 @@ describe('mergeKeepers', () => {
     expect(merged.name).toMatch(/Loop B/);
     expect(a.bars[0][0].name).toBe('A');
     expect(b.groove[0].up).toBe('x.x.x.x.');
+  });
+});
+
+describe('random merge', () => {
+  it('picks two different complete ideas', () => {
+    const list = [item('a'), item('b'), item('c', { bars: [], groove: [] }), item('d')];
+    const pair = pickMergePair(list, () => 0);
+    expect(pair).toHaveLength(2);
+    expect(pair[0].id).not.toBe(pair[1].id);
+    expect(pair.map((k) => k.id).sort()).toEqual(['a', 'b']);
+  });
+
+  it('returns null when fewer than two complete ideas exist', () => {
+    expect(pickMergePair([item('a'), item('b', { groove: [] })], () => 0)).toBe(null);
+  });
+
+  it('mixes chords, groove and sound from the two ideas', () => {
+    const a = item('a', {
+      name: 'Loop A',
+      bars: [[{ root: 9, q: 'm', bass: null, name: 'A' }]],
+      program: '0',
+      lage: 'kompakt',
+      groove: [{ up: 'x-------', alt: 'x-------', bass: 'R-------', fill: 'x-------', dyn: '!p!' }],
+    });
+    const b = item('b', {
+      name: 'Loop B',
+      bars: [[{ root: 5, q: '', bass: null, name: 'F' }]],
+      program: '48',
+      lage: 'weit',
+      bassProgram: '33',
+      bpm: 110,
+      groove: [{ up: 'x.x.x.x.', alt: 'x.x.x.x.', bass: 'R.R.R.R.', fill: 'x.x.x.x.', dyn: '!f!' }],
+    });
+    const rolls = [0.9, 0.1];
+    const mixed = mixKeepers(a, b, { random: () => rolls.shift() ?? 0, id: 'm2' });
+    expect(mixed.bars[0][0].name).toBe('F');
+    expect(mixed.groove[0].up).toBe('x-------');
+    expect(mixed.program).toBe('48');
+    expect(mixed.name).toMatch(/Loop A/);
+    expect(mixed.name).toMatch(/Loop B/);
+    expect(a.bars[0][0].name).toBe('A');
+    expect(b.program).toBe('48');
   });
 });
 

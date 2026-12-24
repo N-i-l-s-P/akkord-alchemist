@@ -3,6 +3,7 @@ import { MAX_BARS, MAX_CHORDS_PER_BAR, clampBar, clampChords, parse, pcOf, sym, 
 import { rememberWorlds, rollWorld } from './worlds.js';
 import { discoveryChanged, heardDiscovery, keepDiscovery, previousDiscovery, rememberStart, renderDiscovery, setupWorldChoices } from './discovery.js';
 import { atTempo, offsetAtTempo, tempoOf } from './tempo.js';
+import { loopRestartAt, musicalLoopSeconds, wrapHeardSeconds } from './loop.js';
 import { applyEmotion, EMOTIONS, emotionLevel, MAX_EMOTION_STEPS, nextSwitchAt, undoEmotion } from './emotions.js';
 import { createReturnPoints, draftPreview, exportContext, heardGrid, repeatsEditTap } from './workbench.js';
 import {
@@ -24,12 +25,15 @@ import { encodeWav, save } from './export.js';
 import {
   STORE_KEY,
   addKeeper,
-  assignCompare,
   exportTargets,
+  applyIdeaName,
   keeperLabel,
   keeperStatus,
+  retitleAbc,
+  sameHeardTake,
   MAX_KEEPERS,
-  mergeKeepers,
+  mixKeepers,
+  pickMergePair,
   pushThrow,
   removeKeeper,
   renameKeeper,
@@ -173,6 +177,12 @@ function syncKeeperPlayButtons() {
 let playGain = null;
 let fading = null;
 let fadingGain = null;
+let keeperEditHandoff = false;
+let playLoopSeconds = 0;
+let playBuffer = null;
+let queuedLoop = null;
+let loopWatch = 0;
+let loopTails = [];
 
 function haltSource(node) {
   if (!node) return;
@@ -184,21 +194,41 @@ function haltSource(node) {
   }
 }
 
+function disconnectGain(gain) {
+  if (!gain) return;
+  try { gain.disconnect(); } catch { /* already disconnected */ }
+}
+
+function cancelQueuedLoop() {
+  clearTimeout(loopWatch);
+  loopWatch = 0;
+  if (!queuedLoop) return;
+  haltSource(queuedLoop.source);
+  disconnectGain(queuedLoop.gain);
+  queuedLoop = null;
+}
+
+function releaseTails() {
+  for (const tail of loopTails) {
+    haltSource(tail.source);
+    disconnectGain(tail.gain);
+  }
+  loopTails = [];
+}
+
 function releaseAudio() {
+  cancelQueuedLoop();
+  releaseTails();
   haltSource(fading);
   fading = null;
-  if (fadingGain) {
-    try { fadingGain.disconnect(); } catch { /* already disconnected */ }
-    fadingGain = null;
-  }
+  disconnectGain(fadingGain);
+  fadingGain = null;
   if (synth) {
     haltSource(synth);
     synth = null;
   }
-  if (playGain) {
-    try { playGain.disconnect(); } catch { /* already disconnected */ }
-    playGain = null;
-  }
+  disconnectGain(playGain);
+  playGain = null;
   if (timing) {
     timing.stop();
     timing = null;
@@ -225,6 +255,90 @@ function stop() {
 function loopOn() {
   if (audioTarget === 'keeper') return !!keepers.find(k => k.id === keeperPlayingId)?.loop;
   return discovery ? true : editLoop;
+}
+
+function canLoopPlayback() {
+  return playing && loopOn() && audioTarget !== 'previewDraft' && audioTarget !== 'bar';
+}
+
+function rememberLoop(buf, score, item) {
+  playBuffer = buf;
+  playLoopSeconds = musicalLoopSeconds({
+    totalTime: score?.getTotalTime?.(),
+    bars: item?.bars?.length,
+    bpm: tempoOf(item || {}),
+    bufferDuration: buf?.duration || 0,
+  });
+  playDuration = canLoopPlayback() && playLoopSeconds > 0 ? playLoopSeconds : (buf?.duration || 0);
+}
+
+function retireTail(source, gain) {
+  if (!source) return;
+  loopTails.push({ source, gain });
+  source.onended = () => {
+    loopTails = loopTails.filter((tail) => tail.source !== source);
+    disconnectGain(gain);
+  };
+}
+
+function promoteQueuedLoop() {
+  if (!playing || !queuedLoop) return;
+  const next = queuedLoop;
+  queuedLoop = null;
+  clearTimeout(loopWatch);
+  loopWatch = 0;
+  if (synth && synth !== next.source) retireTail(synth, playGain);
+  synth = next.source;
+  playGain = next.gain;
+  playOffset = 0;
+  playClock = next.at;
+  playBuffer = next.buf;
+  if (audioTarget === 'play') {
+    startTiming();
+    startProgress();
+  }
+  queueLoop(next.buf);
+}
+
+function queueLoop(buf) {
+  cancelQueuedLoop();
+  if (!canLoopPlayback() || !buf || !(playLoopSeconds > 0) || !ctx) return;
+  const at = Math.max(loopRestartAt({ playClock, playOffset, loopSeconds: playLoopSeconds }), ctx.currentTime);
+  const source = ctx.createBufferSource();
+  const gain = ctx.createGain();
+  source.buffer = buf;
+  source.connect(gain);
+  gain.connect(ctx.destination);
+  source.start(at, 0);
+  queuedLoop = { source, gain, at, buf };
+  source.onended = () => {
+    if (queuedLoop?.source === source) queuedLoop = null;
+    if (synth === source) finishPass(buf);
+    else disconnectGain(gain);
+  };
+  loopWatch = setTimeout(promoteQueuedLoop, Math.max(0, (at - ctx.currentTime) * 1000));
+}
+
+function finishPass(buf) {
+  synth = null;
+  if (timing) {
+    timing.stop();
+    timing = null;
+  }
+  document.querySelectorAll('.hl').forEach((e) => e.classList.remove('hl'));
+  clearTileHighlight();
+  if (canLoopPlayback()) {
+    if (queuedLoop) promoteQueuedLoop();
+    else {
+      startBuffer(buf, 0);
+      if (audioTarget === 'play') {
+        startTiming();
+        startProgress();
+      }
+    }
+    return;
+  }
+  stop();
 }
 
 function startTiming() {
@@ -262,23 +376,11 @@ function armSource(buf, offset, source, gain) {
   source.connect(gain);
   gain.connect(ctx.destination);
   source.onended = () => {
-    if (synth !== source) return;
-    synth = null;
-    if (timing) {
-      timing.stop();
-      timing = null;
+    if (synth !== source) {
+      disconnectGain(gain);
+      return;
     }
-    document.querySelectorAll('.hl').forEach((e) => e.classList.remove('hl'));
-    clearTileHighlight();
-    if (playing && loopOn() && audioTarget !== 'previewDraft' && audioTarget !== 'bar') {
-      startBuffer(buf, 0);
-      if (audioTarget === 'play') {
-        startTiming();
-        startProgress();
-      }
-    } else {
-      stop();
-    }
+    finishPass(buf);
   };
   source.start(0, Math.max(0, offset));
 }
@@ -289,7 +391,9 @@ function startBuffer(buf, offset = 0) {
   playGain = ctx.createGain();
   playOffset = Math.max(0, offset);
   playClock = ctx.currentTime;
+  playBuffer = buf;
   armSource(buf, playOffset, synth, playGain);
+  queueLoop(buf);
 }
 
 function crossfadeTo(buf, offset = 0) {
@@ -299,10 +403,10 @@ function crossfadeTo(buf, offset = 0) {
   }
   const fade = 0.045;
   const now = ctx.currentTime;
+  cancelQueuedLoop();
+  releaseTails();
   haltSource(fading);
-  if (fadingGain) {
-    try { fadingGain.disconnect(); } catch { /* already disconnected */ }
-  }
+  disconnectGain(fadingGain);
   fading = synth;
   fadingGain = playGain;
   fading.onended = null;
@@ -314,7 +418,7 @@ function crossfadeTo(buf, offset = 0) {
   fading.onended = () => {
     if (fading !== outgoing) return;
     fading = null;
-    try { fadingGain?.disconnect(); } catch { /* already disconnected */ }
+    disconnectGain(fadingGain);
     fadingGain = null;
   };
   synth = ctx.createBufferSource();
@@ -323,12 +427,15 @@ function crossfadeTo(buf, offset = 0) {
   playGain.gain.linearRampToValueAtTime(1, now + fade);
   playOffset = Math.max(0, offset);
   playClock = now;
+  playBuffer = buf;
   armSource(buf, playOffset, synth, playGain);
+  queueLoop(buf);
 }
 
 function heardSeconds() {
   if (!playing) return 0;
-  return playOffset + Math.max(0, ctx.currentTime - playClock);
+  const raw = playOffset + Math.max(0, ctx.currentTime - playClock);
+  return wrapHeardSeconds(raw, playLoopSeconds, canLoopPlayback());
 }
 
 // All audition paths share one transport, including cancellation while samples load.
@@ -357,8 +464,8 @@ async function audition(target, item, offset = 0, keepBeat = false) {
     }
     soundingBpm = bpm;
     playing = true;
-    playDuration = buf.duration || 0;
-    const startAt = offset < buf.duration ? offset : 0;
+    rememberLoop(buf, score, item);
+    const startAt = offset < (playLoopSeconds || buf.duration) ? offset : 0;
     if (replacing) crossfadeTo(buf, startAt);
     else startBuffer(buf, startAt);
     if (audioTarget === 'play') {
@@ -521,6 +628,37 @@ function syncHeart() {
   const name = discovery?.name ?? (hearSource === 'origin' ? 'Original' : 'Idee');
   const label = `${name} ${saved ? 'gespeichert' : 'speichern'}`;
   if ($('heartLabel').textContent !== label) $('heartLabel').textContent = label;
+  if ($('rememberIdea')) {
+    $('rememberIdea').textContent = saved ? 'Diese Idee gemerkt' : 'Diese Idee merken';
+    $('rememberIdea').disabled = status === 'empty' || status === 'full' || !!(audioTarget && audioTarget !== 'play') ||
+      (playing && soundingBpm !== tempoOf(selectedPlayItem() ?? {}));
+  }
+}
+
+function rememberCurrentIdea() {
+  const status = keeperStatus(keepers, selectedPlayItem());
+  if (status === 'empty' || status === 'saved') return status;
+  if (status === 'full') {
+    $('playerMsg').textContent = '10 Ideen gespeichert. Unter „Meine Ideen“ Platz schaffen.';
+    return status;
+  }
+  const take = discovery
+    ? keepDiscovery(heardDiscovery(discovery, hearSource), takeId())
+    : points.attach(hearSource === 'origin' ? { ...points.start(), id: takeId() } : captureWorkbench());
+  keepers = addKeeper(keepers, take);
+  saveStore();
+  renderKeeperList();
+  $('playerMsg').textContent = '';
+  return 'kept';
+}
+
+function openIdeas() {
+  $('keeperExtras').hidden = true;
+  $('keeperMore').setAttribute('aria-expanded', 'false');
+  $('keeperMore').textContent = 'Mehr';
+  $('keeperMsg').textContent = '';
+  $('keeperDialog').showModal();
+  syncExport();
 }
 
 function activeTake() {
@@ -531,6 +669,35 @@ function activeTake() {
 function syncBarLabel() {
   const bars = activeTake()?.bars?.length || 0;
   $('playBars').textContent = bars ? `Takt ${Math.min(Math.max(playBar, 1), bars)} von ${bars}` : '';
+}
+
+function renderBeatStrip(bars = activeTake()?.bars?.length || 0) {
+  const strip = $('beatStrip');
+  if (!strip) return;
+  const count = Math.max(0, bars);
+  const beats = count * 4;
+  if (strip.childElementCount === count && strip.querySelectorAll('i').length === beats) return;
+  strip.replaceChildren(...Array.from({ length: count }, (_, bar) => {
+    const group = document.createElement('div');
+    for (let q = 0; q < 4; q++) {
+      const beat = bar * 4 + q;
+      const dot = document.createElement('i');
+      if (beat % 4 === 0) dot.className = 'downbeat';
+      group.append(dot);
+    }
+    return group;
+  }));
+}
+
+function syncBeatStrip(seconds = 0, lit = false) {
+  const strip = $('beatStrip');
+  if (!strip) return;
+  renderBeatStrip();
+  const dots = strip.querySelectorAll('i');
+  const current = lit && dots.length
+    ? Math.min(dots.length - 1, Math.floor(seconds * soundingBpm / 60))
+    : -1;
+  for (let i = 0; i < dots.length; i++) dots[i].classList.toggle('on', i === current);
 }
 
 function syncPlaybar() {
@@ -556,6 +723,8 @@ function syncPlaybar() {
   $('remember').hidden = draft;
   $('playName').textContent = draft ? 'Eigene Akkordfolge' : take?.name || '';
   syncBarLabel();
+  renderBeatStrip();
+  if (!playing) syncBeatStrip(0, false);
   setGrooveLock('loop', loopOn());
   $('loop').title = loopOn() ? 'Loop an' : 'Loop';
   const origin = hearSource === 'origin';
@@ -579,16 +748,18 @@ function stopProgress() {
   if (progressRaf) cancelAnimationFrame(progressRaf);
   progressRaf = 0;
   if ($('playProgress') && !playing) $('playProgress').style.width = playBar > 1 ? $('playProgress').style.width : '0%';
+  if (!playing) syncBeatStrip(0, false);
 }
 
 function startProgress() {
   stopProgress();
   let lastStep = -1;
   const tick = () => {
-    if (!playing || !playDuration || !$('playProgress')) return;
+    if (!playing || !playDuration) return;
     const seconds = heardSeconds();
     const ratio = Math.min(1, seconds / playDuration);
-    $('playProgress').style.width = `${ratio * 100}%`;
+    if ($('playProgress')) $('playProgress').style.width = `${ratio * 100}%`;
+    if (discovery) syncBeatStrip(seconds, audioTarget === 'play');
     if (discovery) {
       const step = Math.min(discovery.bars.length * 8 - 1, Math.floor(seconds * soundingBpm / 30));
       if (step !== lastStep) {
@@ -686,7 +857,6 @@ async function openSession(id) {
   hearSource = 'edit';
   playBar = 1;
   renderDiscovery(null, !!session.live);
-  renderThrows();
   renderKeeperList();
   if (session.live?.bars?.length || session.live?.variants?.length) {
     points.restore(session.origin || session.live, session.previous);
@@ -935,7 +1105,6 @@ function rememberThrow(snap = captureWorkbench()) {
   if (!snap) return;
   throws = pushThrow(throws, points.attach(snap));
   saveStore();
-  renderThrows();
 }
 
 function freshMaterial(baseBars) {
@@ -1062,25 +1231,6 @@ function rerollFormSection(index) {
   rememberThrow();
   renderFormSections();
   $('formMsg').textContent = sec.label + ' neu gewürfelt.';
-}
-
-function renderThrows() {
-  const sel = $('lastThrows');
-  if (!sel) return;
-  $('throwPicker').hidden = !throws.length;
-  sel.replaceChildren();
-  const empty = document.createElement('option');
-  empty.value = '';
-  empty.textContent = throws.length ? 'Wurf wählen …' : 'Noch keine Würfe';
-  sel.append(empty);
-  throws.forEach((item, i) => {
-    const opt = document.createElement('option');
-    opt.value = String(i);
-    opt.textContent = `${i + 1} · ${item.name || 'Wurf'} · ${item.bpm} BPM · ${item.chordsText?.slice(0, 32) || ''}`;
-    sel.append(opt);
-  });
-  sel.disabled = !throws.length;
-  sel.value = '';
 }
 
 function placeExport() {
@@ -1564,9 +1714,9 @@ async function hearNow(item) {
     const buf = await getAudio(score, item.abc, item.program);
     if (request !== audioRequest || !playing) return;
     const bpm = tempoOf(item);
-    const duration = buf.duration || 0;
+    rememberLoop(buf, score, item);
+    const duration = playLoopSeconds || buf.duration || 0;
     const offset = offsetAtTempo(heardSeconds(), soundingBpm, bpm, item.bars?.length);
-    playDuration = duration;
     soundingBpm = bpm;
     crossfadeTo(buf, offset < duration ? offset : 0);
     startTiming();
@@ -1601,14 +1751,14 @@ async function hearEmotionSoon(item) {
       emotionTimer = setTimeout(() => {
         if (request !== audioRequest || !playing) return;
         const late = heardSeconds() - boundary;
-        const duration = buf.duration || 0;
+        rememberLoop(buf, score, item);
+        const duration = playLoopSeconds || buf.duration || 0;
         const offset = late > 0.08 ? heardSeconds() % (duration || 1) : boundary % (duration || boundary || 1);
         playView = score;
         if (discovery) discoveryView = score;
         else view = score;
         playing = true;
         audioTarget = 'play';
-        playDuration = duration;
         soundingBpm = tempoOf(item);
         crossfadeTo(buf, offset < duration ? offset : 0);
         startTiming();
@@ -1757,9 +1907,10 @@ function renderKeeperList() {
   const ideasLabel = `Meine Ideen (${keepers.length})`;
   $('openKeepers').textContent = ideasLabel;
   if ($('openKeepersBar')) $('openKeepersBar').textContent = ideasLabel;
-  $('keeperMore').hidden = !keepers.length && !throws.length;
+  $('keeperMore').hidden = !keepers.length;
   $('keeperHint').hidden = !keepers.length;
-  $('compareTools').hidden = keepers.length < 2;
+  if ($('mergeKeepers')) $('mergeKeepers').hidden = keepers.length < 2;
+  if ($('mergeHint')) $('mergeHint').hidden = keepers.length < 2;
   syncCompareUi();
   syncExport();
   if (!keepers.length) {
@@ -1795,15 +1946,27 @@ function renderKeeperList() {
       name.maxLength = 64;
       name.setAttribute('aria-label', 'Name der gespeicherten Idee');
       name.addEventListener('change', () => {
+        const before = keepers.find(k => k.id === item.id);
         keepers = renameKeeper(keepers, item.id, name.value);
-        saveStore();
         const renamed = keepers.find(k => k.id === item.id);
-        name.value = renamed.name;
-        title.textContent = renamed.name;
-        cb.setAttribute('aria-label', 'Export: ' + keeperLabel(renamed));
-        load.setAttribute('aria-label', `${renamed.name} bearbeiten`);
-        syncKeeperPlayButtons();
-        syncExport();
+        throws = throws.map((take) => (sameHeardTake(take, before) ? applyIdeaName(take, renamed.name) : take));
+        if (discovery && (sameHeardTake(discovery, before) || sameHeardTake(discovery.start, before))) {
+          discovery = rememberStart(applyIdeaName(discovery, renamed.name));
+          const index = throws.findIndex((take) => sameHeardTake(take, renamed));
+          if (index >= 0) throws[index] = discovery;
+          renderDiscovery(heardDiscovery(discovery, hearSource), !!variants.length);
+          refreshScore();
+        } else if (variants[current] && sameHeardTake({ abc: $('abc').value, bpm: editBpm, program: $('prog').value }, before)) {
+          variants[current].name = renamed.name;
+          $('abc').value = retitleAbc($('abc').value, renamed.name);
+          fillVariantSelect();
+          refreshScore();
+        }
+        const origin = points.start();
+        if (origin && sameHeardTake(origin, before)) points.begin(applyIdeaName(origin, renamed.name), points.previous());
+        saveStore();
+        renderKeeperList();
+        syncPlaybar();
       });
       const meta = document.createElement('span');
       meta.className = 'keeper-meta';
@@ -1814,24 +1977,6 @@ function renderKeeperList() {
       load.textContent = 'Bearbeiten';
       load.setAttribute('aria-label', `${item.name} bearbeiten`);
       load.addEventListener('click', event => editIdea(keepers.find(k => k.id === item.id), event));
-      const btnA = document.createElement('button');
-      btnA.type = 'button';
-      btnA.textContent = 'A';
-      btnA.setAttribute('aria-pressed', item.compare === 'a' ? 'true' : 'false');
-      btnA.addEventListener('click', () => {
-        keepers = assignCompare(keepers, item.id, item.compare === 'a' ? null : 'a');
-        saveStore();
-        renderKeeperList();
-      });
-      const btnB = document.createElement('button');
-      btnB.type = 'button';
-      btnB.textContent = 'B';
-      btnB.setAttribute('aria-pressed', item.compare === 'b' ? 'true' : 'false');
-      btnB.addEventListener('click', () => {
-        keepers = assignCompare(keepers, item.id, item.compare === 'b' ? null : 'b');
-        saveStore();
-        renderKeeperList();
-      });
       const play = document.createElement('button');
       play.type = 'button';
       play.className = 'player-btn play keeper-play';
@@ -1854,29 +1999,16 @@ function renderKeeperList() {
         saveStore();
         renderKeeperList();
       });
-      row.append(lab, play, load);
-      btnA.className = btnB.className = 'keeper-extra';
-      if (keepers.length >= 2) row.append(btnA, btnB);
-      row.append(drop);
+      row.append(lab, play, load, drop);
       return row;
     }),
   );
   syncKeeperPlayButtons();
 }
 
-function comparePair() {
-  return {
-    a: keepers.find((k) => k.compare === 'a') || null,
-    b: keepers.find((k) => k.compare === 'b') || null,
-  };
-}
-
 function syncCompareUi() {
-  const { a, b } = comparePair();
-  const btn = $('compareAB');
-  if (btn) btn.disabled = !(a && b);
   const merge = $('mergeKeepers');
-  if (merge) merge.disabled = !(a && b);
+  if (merge) merge.disabled = !pickMergePair(keepers, () => 0);
 }
 
 function playKeeper(item, { keepOffset = false } = {}) {
@@ -2336,12 +2468,12 @@ function enterWorkbench(fromDiscovery = false) {
   if (!fromDiscovery) {
     playBar = 1;
     $('playProgress').style.width = '0%';
+    syncBeatStrip(0, false);
   }
   $('previousTake').hidden = true;
   draftBpm = editBpm;
   $('draftMsg').textContent = '';
   $('formMsg').textContent = '';
-  $('lastThrows').value = '';
   $('tiles').scrollTop = 0;
   selectTool($('tabSound'));
   syncExport();
@@ -2393,12 +2525,12 @@ function previewWorld(take, autoplay = true) {
   if (!throws.includes(take)) {
     throws = pushThrow(throws, take);
     take = throws[0];
-    renderThrows();
   }
   showDiscovery(take);
   if (autoplay) queueSave();
   playBar = 1;
-  $('playProgress').style.width = '0%';
+  if ($('playProgress')) $('playProgress').style.width = '0%';
+  syncBeatStrip(0, false);
   $('playerMsg').textContent = '';
   if (!autoplay) return;
   playSelected();
@@ -2419,19 +2551,18 @@ async function followDiscovery(take) {
     switchTimer = setTimeout(() => {
       if (request !== audioRequest || !playing) return;
       const bpm = tempoOf(take);
-      const duration = buf.duration || 0;
+      rememberLoop(buf, score, take);
+      const duration = playLoopSeconds || buf.duration || 0;
       const late = heardSeconds() - boundary;
       const musical = late > 0.08 ? heardSeconds() : boundary;
       const offset = offsetAtTempo(musical, soundingBpm, bpm, take.bars?.length);
       if (!throws.includes(take)) {
         throws = pushThrow(throws, take);
         take = throws[0];
-        renderThrows();
       }
       showDiscovery(take);
       queueSave();
       playView = score;
-      playDuration = duration;
       soundingBpm = bpm;
       $('playerMsg').textContent = '';
       crossfadeTo(buf, offset < duration ? offset : 0);
@@ -2450,7 +2581,8 @@ function leaveDiscovery() {
   stop();
   discovery = discoveryView = null;
   playBar = 1;
-  $('playProgress').style.width = '0%';
+  if ($('playProgress')) $('playProgress').style.width = '0%';
+  syncBeatStrip(0, false);
   $('playerMsg').textContent = '';
   renderDiscovery(null, !!variants.length);
   syncExport();
@@ -2499,7 +2631,11 @@ function editIdea(item, event) {
     next.preventDefault();
     next.stopPropagation();
   }, { capture: true, once: true });
-  if ($('keeperDialog')?.open) $('keeperDialog').close();
+  if ($('keeperDialog')?.open) {
+    keeperEditHandoff = true;
+    $('keeperDialog').close();
+    keeperEditHandoff = false;
+  }
   if (discovery && (item === discovery || item.abc === discovery.abc)) {
     revealWorkbench();
     return;
@@ -2531,21 +2667,16 @@ function setupWorkbench() {
     $('keeperMore').textContent = expand ? 'Weniger' : 'Mehr';
     syncExport();
   };
-  const openIdeas = () => {
-    $('keeperExtras').hidden = true;
-    $('keeperMore').setAttribute('aria-expanded', 'false');
-    $('keeperMore').textContent = 'Mehr';
-    $('keeperMsg').textContent = '';
-    $('keeperDialog').showModal();
-    syncExport();
-  };
   $('openKeepers').onclick = openIdeas;
   $('openKeepersBar').onclick = openIdeas;
   $('keeperDialogClose').onclick = () => $('keeperDialog').close();
   $('keeperDialog').addEventListener('click', (event) => {
     if (event.target === $('keeperDialog')) $('keeperDialog').close();
   });
-  $('keeperDialog').addEventListener('close', () => syncExport());
+  $('keeperDialog').addEventListener('close', () => {
+    syncExport();
+    if (audioTarget === 'keeper' && !keeperEditHandoff) stop();
+  });
   $('undoDraft').onclick = () => {
     if (previousDraft) prepareDraft(previousDraft.text, previousDraft.bpm, 'Vorige Folge zurückgeholt.');
   };
@@ -2587,7 +2718,8 @@ function setupWorkbench() {
   $('rewind').onclick = () => {
     stop();
     playBar = 1;
-    if ($('playProgress')) $('playProgress').style.width = '0%';
+    $('playProgress').style.width = '0%';
+    syncBeatStrip(0, false);
     if (discovery || variants[current]) highlightTile(0);
     syncPlaybar();
   };
@@ -2664,7 +2796,6 @@ function setupSessions() {
     clearWorkbench();
     await persistSession();
     renderKeeperList();
-    renderThrows();
     $('sessionMsg').textContent = 'Session geleert.';
   };
   $('sessionExport').onclick = async () => {
@@ -2769,12 +2900,18 @@ export async function init() {
   $('stop').onclick = () => {
     stop();
     playBar = 1;
-    if ($('playProgress')) $('playProgress').style.width = '0%';
+    $('playProgress').style.width = '0%';
+    syncBeatStrip(0, false);
     syncPlaybar();
   };
   $('loop').onclick = () => {
     if (discovery) discovery.loop = !discovery.loop;
     else editLoop = !editLoop;
+    if (playing && playBuffer) {
+      playDuration = canLoopPlayback() && playLoopSeconds > 0 ? playLoopSeconds : (playBuffer.duration || 0);
+      if (canLoopPlayback()) queueLoop(playBuffer);
+      else cancelQueuedLoop();
+    }
     syncPlaybar();
     queueSave();
   };
@@ -2842,19 +2979,18 @@ export async function init() {
     print();
   };
   $('remember')?.addEventListener('click', () => {
-    const status = keeperStatus(keepers, selectedPlayItem());
-    if (status === 'empty' || status === 'saved') return;
-    if (status === 'full') {
-      $('playerMsg').textContent = '10 Ideen gespeichert. Unter „Meine Ideen“ Platz schaffen.';
-      return;
-    }
-    const take = discovery
-      ? keepDiscovery(heardDiscovery(discovery, hearSource), takeId())
-      : points.attach(hearSource === 'origin' ? { ...points.start(), id: takeId() } : captureWorkbench());
-    keepers = addKeeper(keepers, take);
-    saveStore();
-    renderKeeperList();
-    $('playerMsg').textContent = '';
+    rememberCurrentIdea();
+  });
+  $('rememberIdea')?.addEventListener('click', () => {
+    const before = keeperStatus(keepers, selectedPlayItem());
+    const result = rememberCurrentIdea();
+    if (result === 'full' || result === 'empty') return;
+    openIdeas();
+    const kept = keepers.find((item) => keeperStatus([item], selectedPlayItem()) === 'saved');
+    const name = kept?.name || discovery?.name || 'Die Idee';
+    $('keeperMsg').textContent = before === 'saved'
+      ? `${name} ist schon gemerkt. Den Namen kannst du hier ändern.`
+      : `${name} ist gemerkt. Den Namen kannst du hier ändern.`;
   });
   $('clearSelection').onclick = () => {
     keepers = keepers.map(k => ({ ...k, selected: false }));
@@ -3028,58 +3164,32 @@ export async function init() {
   }
   $('dice').onclick = () => rollDraft(locks);
 
-  if ($('lastThrows')) {
-    $('lastThrows').onchange = () => {
-      if ($('lastThrows').value === '') return;
-      const i = +$('lastThrows').value;
-      if (!Number.isFinite(i) || !throws[i]) return;
-      if (!throws[i].origin && throws[i].variants?.[0]?.worldId) return previewWorld(throws[i]);
-      restoreWorkbench(throws[i]);
-      $('msg').textContent = 'Wurf wiederhergestellt.';
-    };
-  }
-  renderThrows();
   renderKeeperList();
 
-  $('compareAB')?.addEventListener('click', () => {
-    const { a, b } = comparePair();
-    if (!a || !b) {
-      $('keeperMsg').textContent = 'Zuerst A und B markieren.';
-      return;
-    }
-    const currentItem = keepers.find((k) => k.id === keeperPlayingId);
-    const next = currentItem?.compare === 'a' ? b : a;
-    playKeeper(next, { keepOffset: !!currentItem });
-  });
-
   $('mergeKeepers')?.addEventListener('click', () => {
-    const { a, b } = comparePair();
-    if (!a || !b) {
-      $('keeperMsg').textContent = 'Zum Verschmelzen A und B markieren.';
-      return;
-    }
-    if (!a.bars?.length || !b.groove?.length) {
-      $('keeperMsg').textContent = 'Beide Ideen brauchen den vollen Stand. Bitte erneut speichern.';
-      return;
-    }
     if (keepers.length >= MAX_KEEPERS) {
       $('keeperMsg').textContent = '10 Ideen gespeichert. Bitte erst Platz für die neue Idee schaffen.';
       return;
     }
-    const soundFrom = $('mergeSound')?.value === 'b' ? 'b' : 'a';
-    const merged = mergeKeepers(a, b, { soundFrom, id: String(Date.now()) });
-    restoreWorkbench({
-      ...merged,
-      chordsText: firstChords(merged.bars).map(sym).join(', '),
-      variants: [{ name: merged.name, text: 'Verschmolzen.', bars: merged.bars }],
-      current: 0,
-      original: firstChords(merged.bars),
+    const pair = pickMergePair(keepers);
+    if (!pair) {
+      $('keeperMsg').textContent = 'Zum Verschmelzen braucht es zwei vollständige Ideen.';
+      return;
+    }
+    const merged = mixKeepers(pair[0], pair[1], { id: takeId() });
+    merged.chordsText = firstChords(merged.bars).map(sym).join(', ');
+    merged.abc = toABC({ name: merged.name, bars: merged.bars }, {
+      groove: merged.groove,
+      bpm: merged.bpm,
+      program: merged.program,
+      bassProgram: merged.bassProgram,
+      lage: merged.lage,
     });
-    const snap = captureWorkbench(merged.name);
-    keepers = addKeeper(keepers, points.attach(snap));
+    keepers = addKeeper(keepers, merged);
     saveStore();
     renderKeeperList();
-    $('msg').textContent = 'Verschmolzen und unter „Meine Ideen“ gespeichert.';
+    const saved = keepers.find((item) => item.id === merged.id) || keepers[0];
+    $('keeperMsg').textContent = `${saved.name} ist gespeichert. Den Namen kannst du hier ändern.`;
   });
 
   $('buildForm')?.addEventListener('click', () => buildSongForm());

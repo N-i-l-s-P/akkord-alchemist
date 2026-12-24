@@ -59,7 +59,7 @@ export function addKeeper(list, item) {
 // Identical audio and briefs stay saved across renames, A/B and export selections.
 export function keeperStatus(list, take) {
   if (!take?.abc?.trim()) return 'empty';
-  const same = list.some(k => k.abc === take.abc && k.bpm === take.bpm && k.program === take.program &&
+  const same = list.some(k => sameHeardTake(k, take) &&
     (take.briefText == null || k.briefText === take.briefText) &&
     (take.ideaText == null || k.ideaText === take.ideaText));
   if (same) return 'saved';
@@ -89,9 +89,40 @@ export function removeKeeper(list, id) {
   return (list || []).filter((k) => k.id !== id);
 }
 
+export function retitleAbc(abc, name) {
+  const title = String(name || 'Idee').replace(/\s+/g, ' ').trim() || 'Idee';
+  const text = String(abc || '');
+  return /^T:/m.test(text) ? text.replace(/^T:.*$/m, `T:${title}`) : text;
+}
+
+export function applyIdeaName(item, name) {
+  if (!item) return item;
+  const nextName = String(name || '').trim() || 'Entwurf';
+  const next = cloneKeeper(item);
+  next.name = nextName;
+  next.abc = retitleAbc(next.abc, nextName);
+  if (next.start) next.start = applyIdeaName(next.start, nextName);
+  if (next.origin) {
+    next.origin = applyIdeaName(next.origin, nextName);
+    delete next.origin.origin;
+  }
+  return next;
+}
+
+export function sameHeardTake(a, b) {
+  const body = (abc) => String(abc || '').replace(/^T:.*$/m, 'T:');
+  return !!a && !!b && body(a.abc) === body(b.abc) && a.bpm === b.bpm && String(a.program ?? '') === String(b.program ?? '');
+}
+
 export function renameKeeper(list, id, name) {
-  const next = String(name || '').trim() || 'Entwurf';
-  return (list || []).map((k) => (k.id === id ? { ...k, name: next } : k));
+  const current = (list || []).find((k) => k.id === id);
+  if (!current) return list || [];
+  let nextName = String(name || '').trim() || 'Entwurf';
+  const taken = new Set((list || []).filter((k) => k.id !== id).map((k) => k.name));
+  const base = nextName;
+  let version = 1;
+  while (taken.has(nextName)) nextName = `${base} · ${++version}`;
+  return (list || []).map((k) => (k.id === id ? applyIdeaName(k, nextName) : k));
 }
 
 export function assignCompare(list, id, slot) {
@@ -110,6 +141,7 @@ export function mergeKeepers(a, b, { soundFrom = 'a', id } = {}) {
     name: `${a?.name || 'A'} × ${b?.name || 'B'}`,
     bars: a?.bars,
     groove: b?.groove,
+    grooveSettings: b?.grooveSettings ?? a?.grooveSettings,
     style: a?.style,
     mut: a?.mut,
     movement: b?.movement ?? a?.movement,
@@ -124,6 +156,27 @@ export function mergeKeepers(a, b, { soundFrom = 'a', id } = {}) {
     locks: [],
     chordsText: (a?.bars || []).map((bar) => (bar[0] ? bar[0] : null)).filter(Boolean),
   });
+}
+
+function completeKeeper(item) {
+  return !!(item?.bars?.length && item?.groove?.length);
+}
+
+export function pickMergePair(list, random = Math.random) {
+  const ready = (list || []).filter(completeKeeper);
+  if (ready.length < 2) return null;
+  const first = Math.floor(random() * ready.length);
+  let second = Math.floor(random() * (ready.length - 1));
+  if (second >= first) second += 1;
+  return [ready[first], ready[second]];
+}
+
+export function mixKeepers(a, b, { random = Math.random, id } = {}) {
+  const chordsFromB = random() >= 0.5;
+  const chords = chordsFromB ? b : a;
+  const groove = chordsFromB ? a : b;
+  const soundFrom = random() < 0.5 ? 'a' : 'b';
+  return mergeKeepers(chords, groove, { soundFrom, id });
 }
 
 export function pushThrow(list, item) {

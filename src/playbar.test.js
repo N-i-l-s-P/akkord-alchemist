@@ -15,6 +15,9 @@ describe('playbar restore actions', () => {
     expect(playbar).not.toContain('>Expert</button>');
     expect(playbar).not.toContain('id="editIdea"');
     expect(html).toContain('<h2>Weiterverwenden</h2>');
+    expect(html.indexOf('id="discoveryBars"')).toBeLessThan(html.indexOf('id="rememberIdea"'));
+    expect(html).toContain('>Diese Idee merken</button>');
+    expect(playbar).toContain('id="remember"');
     expect(html).not.toContain('id="abcsave"');
     expect(html).not.toContain('id="abcDetails"');
     expect(html).toContain('id="abc"');
@@ -36,6 +39,9 @@ describe('playbar restore actions', () => {
     expect(html).toContain('id="midiIn"');
     const css = readFileSync(new URL('./style.css', import.meta.url), 'utf8');
     expect(css).not.toMatch(/#fineTune[^{]*\{[^}]*display:\s*none/);
+    expect(css).toMatch(/#keeperExtras\[hidden\][^{]*checkbox/);
+    expect(css).not.toMatch(/keeper-fields>:not\(\.keeper-title\)/);
+    expect(css).not.toMatch(/#keeperExtras\[hidden\][^{]*keeper-extra/);
     expect(playbar).not.toContain('id="restoreStart"');
     expect(playbar).not.toContain('id="previousTake"');
     expect(fineTune).toMatch(/class="[^"]*restore-row[^"]*"[^>]*hidden|hidden[^>]*class="[^"]*restore-row/);
@@ -48,5 +54,74 @@ describe('playbar restore actions', () => {
     expect(dialog).toContain('id="keeperSection"');
     expect(dialog).toContain('id="keeperMore"');
     expect(dialog).toContain('id="keeperDialogClose"');
+    expect(html).toContain('id="mergeKeepers"');
+    expect(html).toContain('>Verschmelzen</button>');
+    expect(html).not.toContain('id="mergeSound"');
+    expect(html).not.toContain('A: Akkorde · B: Groove');
+    expect(html).not.toContain('id="compareAB"');
+    expect(html).not.toContain('A/B hören');
+    const ui = readFileSync(new URL('./ui.js', import.meta.url), 'utf8');
+    expect(ui).not.toContain('compareAB');
+    expect(ui).not.toContain("textContent = 'A'");
+    expect(ui).not.toContain("textContent = 'B'");
+    expect(html).not.toContain('id="lastThrows"');
+    expect(html).not.toContain('id="throwPicker"');
+    expect(html).not.toContain('Wurf wählen');
+    expect(html).not.toContain('Zuletzt ausprobiert');
+    expect(dialog.indexOf('id="keeperMore"')).toBeLessThan(dialog.indexOf('id="mergeKeepers"'));
+    expect(dialog.indexOf('id="mergeKeepers"')).toBeLessThan(dialog.indexOf('id="keeperList"'));
+    expect(dialog).toContain('Klang &amp; Groove von 2 Ideen zufällig verschmelzen');
+    const extras = dialog.slice(dialog.indexOf('id="keeperExtras"'));
+    expect(extras).toContain('id="keeperHint"');
+    expect(extras).not.toContain('id="mergeKeepers"');
+  });
+
+  it('stops a keeper preview when the ideas board closes', () => {
+    const ui = readFileSync(new URL('./ui.js', import.meta.url), 'utf8');
+    const start = ui.indexOf("$('keeperDialog').addEventListener('close'");
+    const closeHandler = ui.slice(start, ui.indexOf("$('undoDraft')", start));
+    expect(closeHandler).toMatch(/audioTarget === 'keeper'/);
+    expect(closeHandler).toMatch(/\bstop\(\)/);
+    expect(ui).toMatch(/keeperEditHandoff/);
+  });
+
+  it('restarts looped playback at the musical end instead of after the synth fade', () => {
+    const ui = readFileSync(new URL('./ui.js', import.meta.url), 'utf8');
+    expect(ui).toContain("from './loop.js'");
+    expect(ui).toContain('musicalLoopSeconds');
+    expect(ui).toContain('loopRestartAt');
+    expect(ui).toContain('getTotalTime');
+    expect(ui).not.toMatch(/if \(playing && loopOn\(\)[\s\S]{0,180}startBuffer\(buf, 0\)/);
+  });
+
+  it('runs a tempo light strip under the waveform and above the idea buttons', () => {
+    const css = readFileSync(new URL('./style.css', import.meta.url), 'utf8');
+    const ui = readFileSync(new URL('./ui.js', import.meta.url), 'utf8');
+    const discovery = html.slice(html.indexOf('id="discovery"'), html.indexOf('id="emotionPanel"'));
+    expect(discovery).toContain('id="beatStrip"');
+    expect(discovery.indexOf('id="discoveryBars"')).toBeLessThan(discovery.indexOf('id="beatStrip"'));
+    expect(discovery.indexOf('id="beatStrip"')).toBeLessThan(discovery.indexOf('id="rememberIdea"'));
+    expect(discovery.indexOf('id="beatStrip"')).toBeLessThan(discovery.indexOf('id="anotherWorld"'));
+    expect(playbar).not.toContain('id="beatStrip"');
+    expect(playbar).toContain('id="playProgress"');
+    expect(css).toMatch(/\.beat-strip\{[^}]*width:\s*100%/);
+    expect(css).toMatch(/#discoveryBars\{[^}]*gap:\s*6px/);
+    expect(css).toMatch(/\.beat-strip\{[^}]*gap:\s*6px/);
+    expect(css).toMatch(/#discoveryBars>div\{[^}]*gap:\s*2px/);
+    expect(css).toMatch(/\.beat-strip>div\{[^}]*grid-template-columns:\s*repeat\(8,\s*1fr\)/);
+    expect(css).toMatch(/\.beat-strip>div\{[^}]*gap:\s*2px/);
+    expect(css).toMatch(/\.beat-strip>div i:nth-child\(1\)\{[^}]*grid-column:\s*1/);
+    expect(css).toMatch(/\.beat-strip>div i:nth-child\(2\)\{[^}]*grid-column:\s*3/);
+    expect(css).toMatch(/\.beat-strip>div i:nth-child\(3\)\{[^}]*grid-column:\s*5/);
+    expect(css).toMatch(/\.beat-strip>div i:nth-child\(4\)\{[^}]*grid-column:\s*7/);
+    expect(css).toMatch(/@media\(max-width:[^)]+\)\{[\s\S]*#discoveryBars\{gap:3px\}[\s\S]*\.beat-strip\{gap:3px\}[\s\S]*#discoveryBars>div\{gap:1px\}[\s\S]*\.beat-strip>div\{gap:1px\}/);
+    expect(css).not.toMatch(/\.beat-strip\{[^}]*justify-content:\s*space-between/);
+    expect(css).toMatch(/\.beat-strip i\.downbeat/);
+    expect(css).toMatch(/\.beat-strip i\.on/);
+    expect(ui).toContain('beatStrip');
+    expect(ui).toMatch(/soundingBpm \/ 60/);
+    expect(ui).toMatch(/downbeat/);
+    expect(ui).toMatch(/querySelectorAll\('i'\)/);
+    expect(ui).toMatch(/createElement\('div'\)/);
   });
 });

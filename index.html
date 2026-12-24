@@ -30,7 +30,7 @@
   <ol class="intro-list">
    <li><strong>Entdecken</strong> — wähle eine Klangwelt oder „Überrasch mich“. „Noch eine Idee“ bleibt in dieser Klangwelt. „Vorige Idee“ holt einen früheren Vorschlag zurück.</li>
    <li><strong>Herz</strong> — speichere die angezeigte Idee, zum Beispiel „Mitternacht 01“. Die Musik läuft weiter und du kannst weitere Ideen sammeln.</li>
-   <li><strong>Meine Ideen</strong> — höre deine gespeicherten Ideen an. Unter „Mehr“ kannst du sie umbenennen, vergleichen, verschmelzen und für den Export auswählen.</li>
+   <li><strong>Meine Ideen</strong> — höre deine gespeicherten Ideen an und verschmelze zwei davon zufällig. Unter „Mehr“ wählst du Ideen für den Export aus.</li>
    <li><strong>Gefühle</strong> — verändere die Idee mit Gefühlen wie „Melancholischer“. Der Loop läuft weiter, der Wechsel kommt beim nächsten Akkord. Danach kannst du Original und die geänderte Fassung vergleichen.</li>
    <li><strong>Grid</strong> — die Akkorde stehen unter den Gefühlen. Doppelklick ändert einen Takt, das Schloss hält ihn.</li>
    <li><strong>Expert</strong> — Klang und Groove ändern sich sofort, der Loop läuft weiter. Das Tempo bleibt in der Playbar.</li>
@@ -65,7 +65,13 @@
  </div>
  <div id="discovery" hidden>
   <h2 id="discoveryName" aria-live="polite"></h2>
-  <div id="discoveryBars" aria-hidden="true"></div>
+   <div class="discovery-listen">
+    <div class="discovery-main">
+     <div id="discoveryBars" aria-hidden="true"></div>
+     <div id="beatStrip" class="beat-strip" aria-hidden="true"></div>
+    </div>
+    <button type="button" id="rememberIdea">Diese Idee merken</button>
+   </div>
   <div class="row row-actions">
    <button type="button" id="previousIdea" hidden>← Vorige Idee</button>
    <button type="button" id="anotherWorld">Noch eine Idee</button>
@@ -225,20 +231,15 @@
    <button type="button" class="legal-dialog-close" id="keeperDialogClose" aria-label="Schließen">×</button>
   </div>
   <div id="keeperSection">
-   <div class="section-head">
+   <div class="section-head keeper-tools">
     <button type="button" id="keeperMore" aria-controls="keeperList keeperExtras" aria-expanded="false">Mehr</button>
+    <button type="button" id="mergeKeepers" disabled>Verschmelzen</button>
    </div>
+   <p id="mergeHint" class="hint">Klang &amp; Groove von 2 Ideen zufällig verschmelzen</p>
    <div id="keeperList" class="keeper-list"></div>
    <p id="keeperMsg" class="hint" role="status"></p>
    <div id="keeperExtras" hidden>
    <p id="keeperHint" class="hint">Bis zu 10 Ideen pro Session. Häkchen wählen Ideen für den Export aus.</p>
-   <div class="row" id="compareTools" hidden>
-    <button type="button" id="compareAB" disabled>A/B hören</button>
-    <label>Klang von<select id="mergeSound" aria-label="Klang beim Verschmelzen"><option value="a">A</option><option value="b">B</option></select></label>
-    <button type="button" id="mergeKeepers" disabled>Verschmelzen</button>
-    <span class="hint">A: Akkorde · B: Groove</span>
-   </div>
-   <label id="throwPicker">Zuletzt ausprobiert<select id="lastThrows" aria-label="Zuletzt ausprobiert" disabled><option value="">Noch keine Würfe</option></select></label>
    </div>
   </div>
  </div>
