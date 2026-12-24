@@ -30,14 +30,14 @@
   <ol class="intro-list">
    <li><strong>Entdecken</strong> — wähle eine Klangwelt oder „Überrasch mich“. „Noch eine Idee“ bleibt in dieser Klangwelt. „Vorige Idee“ holt einen früheren Vorschlag zurück.</li>
    <li><strong>Herz</strong> — speichere die angezeigte Idee, zum Beispiel „Mitternacht 01“. Die Musik läuft weiter und du kannst weitere Ideen sammeln.</li>
-   <li><strong>Meine Ideen</strong> — höre deine gespeicherten Ideen an und verschmelze zwei davon zufällig. Unter „Mehr“ wählst du Ideen für den Export aus.</li>
+   <li><strong>Meine Ideen</strong> — höre deine gespeicherten Ideen an und verschmelze zwei davon zufällig. Unter „Export“ wählst du Ideen für den Export aus.</li>
    <li><strong>Gefühle</strong> — verändere die Idee mit Gefühlen wie „Melancholischer“. Der Loop läuft weiter, der Wechsel kommt beim nächsten Akkord. Danach kannst du Original und die geänderte Fassung vergleichen.</li>
    <li><strong>Grid</strong> — die Akkorde stehen unter den Gefühlen. Doppelklick ändert einen Takt, das Schloss hält ihn.</li>
    <li><strong>Expert</strong> — Klang und Groove ändern sich sofort, der Loop läuft weiter. Das Tempo bleibt in der Playbar.</li>
    <li><strong>Original</strong> — das Herz speichert genau die Fassung, die gerade spielt.</li>
    <li><strong>Session</strong> — jede Session enthält eigene Ideen und eine Bearbeitung. „Neue Session“ speichert die aktuelle und startet leer.</li>
    <li><strong>Sicherung</strong> — der Browser speichert automatisch. Zusätzlich kannst du eine Session als Datei sichern oder wieder einspielen.</li>
-   <li><strong>Weiterverwenden</strong> — WAV, MIDI, PDF. Ohne Auswahl gilt die aktuelle Idee; ab zwei ausgewählten Ideen kommt ein ZIP.</li>
+   <li><strong>Weiterverwenden</strong> — WAV, MIDI, PDF und Briefe liegen unter „Meine Ideen“ → „Export“. Ab zwei ausgewählten Ideen kommt ein ZIP.</li>
   </ol>
   <h3 class="intro-sub">Bridge zu Suno &amp; Mastermind</h3>
   <ul class="intro-list plain">
@@ -232,7 +232,7 @@
   </div>
   <div id="keeperSection">
    <div class="section-head keeper-tools">
-    <button type="button" id="keeperMore" aria-controls="keeperList keeperExtras" aria-expanded="false">Mehr</button>
+    <button type="button" id="keeperMore" aria-controls="keeperList keeperExtras" aria-expanded="false">Export</button>
     <button type="button" id="mergeKeepers" disabled>Verschmelzen</button>
    </div>
    <p id="mergeHint" class="hint">Klang &amp; Groove von 2 Ideen zufällig verschmelzen</p>
@@ -251,8 +251,8 @@
   <span id="exportHint" role="status"></span>
   <button type="button" id="clearSelection" hidden>Auswahl aufheben</button>
  </div>
- <details id="exportTools">
- <summary>Export &amp; Weiterverarbeitung</summary>
+ <div id="exportTools">
+ <h3>Export &amp; Weiterverarbeitung</h3>
  <div class="row">
   <label>WAV-Durchläufe<select id="loops"><option>1</option><option>2</option><option>4</option></select></label>
   <button id="wav">WAV</button>
@@ -268,17 +268,19 @@
  </div>
  <p class="hint">Die beiden Copy-Buttons öffnen externe Seiten in einem neuen Tab.</p>
  <details id="briefDetails">
-  <summary>Simple Brief · Suno</summary>
+  <summary>Simple Brief · Suno <button type="button" class="info-badge" aria-expanded="false" aria-label="Wofür ist der Simple Brief?">i</button></summary>
+  <p class="info-pop" hidden>Zum Einfügen ins Suno Simple Mode Feld.</p>
   <textarea id="briefText" rows="8" spellcheck="true" aria-label="Simple Brief"></textarea>
  </details>
  <details id="ideaDetails">
-  <summary>Songidee · Mastermind</summary>
+  <summary>Songidee · Mastermind <button type="button" class="info-badge" aria-expanded="false" aria-label="Wofür ist die Songidee?">i</button></summary>
+  <p class="info-pop" hidden>Für Mastermind.</p>
   <textarea id="ideaText" rows="8" spellcheck="true" aria-label="Songidee"></textarea>
  </details>
  </div>
  <textarea id="abc" hidden aria-hidden="true"></textarea>
  <div id="xmsg" role="status"></div>
- </details>
+ </div>
 </section>
 
 </main>

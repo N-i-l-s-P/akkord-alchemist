@@ -93,15 +93,14 @@ describe('curated first click', () => {
     ['fernweh', 60, 74, '4', '43', 'ballade', 'schlicht'],
     ['herzschmerz', 58, 72, '0', '43', 'ballade', 'schlicht'],
     ['kinomoment', 74, 90, '4', '33', 'filmisch', 'pulsierend'],
-  ])('%s keeps its sound across varying, playable four- and eight-bar ideas', (id, min, max, program, bassProgram, character, bass) => {
+  ])('%s keeps its sound across varying, playable eight-bar ideas', (id, min, max, program, bassProgram, character, bass) => {
     const random = seeded(934);
-    const lengths = new Set();
     const openings = new Set();
     let previous = [];
     for (let i = 0; i < 40; i++) {
       const idea = rollWorld(id, { random, previous });
       const chords = parse(idea.chordsText);
-      lengths.add(chords.length);
+      expect(chords).toHaveLength(8);
       openings.add(chords.slice(0, 4).map(c => (c.root - chords[0].root + 12) % 12).join());
       expect(idea).toMatchObject({ program, bassProgram, grooveSettings: { character, bass } });
       expect(idea.bpm).toBeGreaterThanOrEqual(min);
@@ -127,7 +126,6 @@ describe('curated first click', () => {
       expect(abc).not.toMatch(/undefined|NaN/);
       previous = chords;
     }
-    expect(lengths).toEqual(new Set([4, 8]));
     expect(openings.size).toBeGreaterThanOrEqual(3);
   });
 

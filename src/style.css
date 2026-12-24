@@ -305,11 +305,26 @@ button:disabled{opacity:.55;cursor:default}
 [role=tabpanel] .row:first-child{margin-top:0}
 #scoreToggle{margin-bottom:10px}
 #output{padding:12px 0}
+#keeperDialog #output{padding:12px 0 0}
 #output>.row,#output h2{margin:0}
 #output h2{color:var(--text);font-size:1rem}
 #exportHint{color:var(--copper);overflow-wrap:anywhere}
 #clearSelection{margin-left:auto;font-size:.9rem}
-#exportTools summary{color:var(--text)}
+#exportTools{margin-top:12px}
+#exportTools h3{margin:0 0 8px;font:600 .95rem Figtree,sans-serif;color:var(--text)}
+.info-badge{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:18px;height:18px;margin:0 0 0 6px;padding:0;
+  border:1px solid var(--line);border-radius:99px;
+  background:transparent;color:var(--bronze);
+  font-size:.68rem;font-weight:700;line-height:1;vertical-align:middle;
+}
+.info-badge:hover,.info-badge[aria-expanded="true"]{border-color:var(--copper);color:var(--copper)}
+.info-pop{
+  margin:6px 0 8px;padding:8px 10px;
+  border:1px solid var(--line);border-radius:6px;
+  background:var(--field);color:var(--muted);font-size:.82rem;
+}
 .keeper-list{display:flex;flex-direction:column;gap:8px;margin-top:10px}
 .keeper-row{
   display:flex;

@@ -55,6 +55,8 @@ describe('playbar restore actions', () => {
     const dialog = html.slice(html.indexOf('id="keeperDialog"'), html.indexOf('id="playbar"'));
     expect(dialog).toContain('id="keeperSection"');
     expect(dialog).toContain('id="keeperMore"');
+    expect(dialog).toMatch(/id="keeperMore"[^>]*>Export</);
+    expect(dialog).not.toMatch(/id="keeperMore"[^>]*>Mehr</);
     expect(dialog).toContain('id="keeperDialogClose"');
     expect(html).toContain('id="mergeKeepers"');
     expect(html).toContain('>Verschmelzen</button>');
@@ -66,6 +68,9 @@ describe('playbar restore actions', () => {
     expect(ui).not.toContain('compareAB');
     expect(ui).not.toContain("textContent = 'A'");
     expect(ui).not.toContain("textContent = 'B'");
+    expect(ui).toMatch(/keeperMore'\)\.textContent = 'Export'/);
+    expect(ui).toMatch(/expand \? 'Weniger' : 'Export'/);
+    expect(ui).not.toMatch(/textContent = 'Mehr'/);
     expect(html).not.toContain('id="lastThrows"');
     expect(html).not.toContain('id="throwPicker"');
     expect(html).not.toContain('Wurf wählen');
@@ -157,6 +162,46 @@ describe('playbar restore actions', () => {
     expect(live).toMatch(/bars:\s*variants\[current\]\.bars/);
     expect(ui).toMatch(/function rememberLoop\([\s\S]*setTiming/);
     expect(ui).toMatch(/function rememberLoop\([\s\S]*activeTake\(\)\?\.bars/);
+  });
+
+  it('explains the Suno brief and Mastermind song idea beside the brief expanders', () => {
+    const brief = html.slice(html.indexOf('id="briefDetails"'), html.indexOf('id="ideaDetails"'));
+    const idea = html.slice(html.indexOf('id="ideaDetails"'), html.indexOf('id="abc"'));
+    expect(brief).toContain('Simple Brief · Suno');
+    expect(brief).toMatch(/class="[^"]*info-badge/);
+    expect(brief).toContain('Suno Simple Mode');
+    expect(idea).toContain('Songidee · Mastermind');
+    expect(idea).toMatch(/class="[^"]*info-badge/);
+    expect(idea).toContain('Mastermind');
+    const ui = readFileSync(new URL('./ui.js', import.meta.url), 'utf8');
+    expect(ui).toMatch(/info-badge/);
+  });
+
+  it('keeps Weiterverwenden only inside the ideas board', () => {
+    const ui = readFileSync(new URL('./ui.js', import.meta.url), 'utf8');
+    expect(html).toContain('id="output"');
+    expect(html).toContain('<h2>Weiterverwenden</h2>');
+    expect(html).toContain('id="wav"');
+    expect(ui).toMatch(/function syncExport\(\) \{[\s\S]*\$\('output'\)\.hidden = !\$\('keeperDialog'\)\?\.open \|\| /);
+    expect(ui).not.toMatch(/: !discovery && !variants\.length/);
+  });
+
+  it('keeps export tools permanently visible instead of collapsed', () => {
+    const tools = html.slice(html.indexOf('id="exportTools"'), html.indexOf('id="abc"'));
+    expect(html).not.toMatch(/<details[^>]*id="exportTools"/);
+    expect(tools).toContain('Export &amp; Weiterverarbeitung');
+    expect(tools).toContain('id="wav"');
+    expect(tools).toContain('id="midi"');
+    expect(tools).toContain('id="pdf"');
+    expect(tools).not.toContain('<summary>Export');
+  });
+
+  it('downloads a PDF file instead of opening the print dialog', () => {
+    const ui = readFileSync(new URL('./ui.js', import.meta.url), 'utf8');
+    const pdfClick = ui.slice(ui.indexOf("$('pdf').onclick"), ui.indexOf("$('remember')?.addEventListener"));
+    expect(pdfClick).toContain('pdfBlobFor');
+    expect(pdfClick).toContain('saveExportFiles');
+    expect(pdfClick).not.toMatch(/\bprint\s*\(/);
   });
 
   it('labels groove holds as Figur and Bass with a lock icon', () => {

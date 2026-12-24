@@ -2,7 +2,7 @@ import { chord, FLAT, mod, SHARP, sym, withSpelling } from './theory.js';
 import { build, toABC } from './arrange.js';
 import { loopCost, similarOpening } from './quality.js';
 
-// Each eight-bar arc also works as a four-bar loop. Offsets are semitones
+// Each world idea is an eight-bar arc. Offsets are semitones
 // from the tonic; chord colors depend on the role of that degree in this world.
 export const WORLDS = [
   {
@@ -183,7 +183,7 @@ export function rollWorld(id, { previousId, previous = [], bpm, tonicPc, nameFor
   const name = nameFor?.(world) ?? label;
   const last = lastByWorld?.[worldId];
   const fresh = phrases.filter(phrase => !similarOpening(phrase.map(root => ({ root })), previous));
-  const phrase = pick(fresh.length ? fresh : phrases).slice(0, pick([4, 8]));
+  const phrase = pick(fresh.length ? fresh : phrases);
   const tonic = tonicPc ?? pick(withoutLast(keys, key => key !== last?.tonic));
   const sharpKeys = mode === 'minor' ? [4, 11, 6, 1, 8] : [7, 2, 9, 4, 11, 6];
   const names = sharpKeys.includes(tonic) ? SHARP : FLAT;

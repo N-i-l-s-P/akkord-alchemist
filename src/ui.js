@@ -659,7 +659,7 @@ function rememberCurrentIdea() {
 function openIdeas() {
   $('keeperExtras').hidden = true;
   $('keeperMore').setAttribute('aria-expanded', 'false');
-  $('keeperMore').textContent = 'Mehr';
+  $('keeperMore').textContent = 'Export';
   $('keeperMsg').textContent = '';
   $('keeperDialog').showModal();
   syncExport();
@@ -1249,9 +1249,7 @@ function syncExport() {
   const targets = currentExportTargets();
   const { label, brief: item } = exportContext(targets);
   const saved = targets.length > 0 && targets[0].id !== 'live';
-  $('output').hidden = $('keeperDialog')?.open
-    ? $('keeperExtras').hidden || !saved
-    : !discovery && !variants.length;
+  $('output').hidden = !$('keeperDialog')?.open || $('keeperExtras').hidden || !saved;
   $('exportHint').textContent = label;
   $('clearSelection').hidden = !saved;
   $('briefTools').hidden = !item;
@@ -2654,6 +2652,32 @@ function editIdea(item, event) {
   revealWorkbench();
 }
 
+function closeInfoPops() {
+  for (const pop of document.querySelectorAll('.info-pop')) pop.hidden = true;
+  for (const badge of document.querySelectorAll('.info-badge')) badge.setAttribute('aria-expanded', 'false');
+}
+
+function setupInfoBadges() {
+  for (const badge of document.querySelectorAll('.info-badge')) {
+    badge.onclick = (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const details = badge.closest('details');
+      const pop = details?.querySelector('.info-pop');
+      const open = !!pop?.hidden;
+      closeInfoPops();
+      if (!pop || !open) return;
+      if (details) details.open = true;
+      pop.hidden = false;
+      badge.setAttribute('aria-expanded', 'true');
+    };
+  }
+  document.addEventListener('click', (event) => {
+    if (event.target.closest('.info-badge, .info-pop')) return;
+    closeInfoPops();
+  });
+}
+
 function setupWorkbench() {
   const menu = $('appMenu');
   document.addEventListener('click', event => {
@@ -2666,6 +2690,7 @@ function setupWorkbench() {
     }
   };
   renderEmotions();
+  setupInfoBadges();
   $('editKeeper').onclick = event => editIdea(keepers.find(k => k.id === keeperPlayingId), event);
   $('stopKeeper').onclick = stop;
   $('closeComposer').onclick = () => openArea(null);
@@ -2673,7 +2698,7 @@ function setupWorkbench() {
     const expand = $('keeperExtras').hidden;
     $('keeperExtras').hidden = !expand;
     $('keeperMore').setAttribute('aria-expanded', String(expand));
-    $('keeperMore').textContent = expand ? 'Weniger' : 'Mehr';
+    $('keeperMore').textContent = expand ? 'Weniger' : 'Export';
     syncExport();
   };
   $('openKeepers').onclick = openIdeas;
@@ -2964,36 +2989,23 @@ export async function init() {
   $('pdf').onclick = () => {
     if (!requireExport('PDF')) return;
     const targets = currentExportTargets();
-    if (targets.length > 1) {
-      $('xmsg').textContent = 'PDF-ZIP wird erzeugt …';
-      (async () => {
-        try {
-          const files = [];
-          for (let i = 0; i < targets.length; i++) {
-            files.push({
-              blob: await pdfBlobFor(targets[i]),
-              ext: 'pdf',
-              stem: fileStem(targets[i].name, i),
-            });
-          }
-          await saveExportFiles(files);
-          $('xmsg').textContent = 'PDF-ZIP gespeichert.';
-        } catch (e) {
-          $('xmsg').textContent = 'PDF-Export fehlgeschlagen. ' + (e.message || '');
+    $('xmsg').textContent = targets.length > 1 ? 'PDF-ZIP wird erzeugt …' : 'PDF wird erzeugt …';
+    (async () => {
+      try {
+        const files = [];
+        for (let i = 0; i < targets.length; i++) {
+          files.push({
+            blob: await pdfBlobFor(targets[i]),
+            ext: 'pdf',
+            stem: fileStem(targets[i].name, i),
+          });
         }
-      })();
-      return;
-    }
-    if (targets[0].id !== 'live') {
-      const prev = $('abc').value;
-      $('abc').value = targets[0].abc;
-      draw();
-      print();
-      $('abc').value = prev;
-      draw();
-      return;
-    }
-    print();
+        await saveExportFiles(files);
+        $('xmsg').textContent = targets.length > 1 ? 'PDF-ZIP gespeichert.' : 'PDF gespeichert.';
+      } catch (e) {
+        $('xmsg').textContent = 'PDF-Export fehlgeschlagen. ' + (e.message || '');
+      }
+    })();
   };
   $('remember')?.addEventListener('click', () => {
     rememberCurrentIdea();
