@@ -12,6 +12,17 @@
 <header class="brand">
  <img class="brand-mark" src="/logo.svg" width="44" height="44" alt="">
  <h1>Akkord-Alchemist</h1>
+ <button type="button" id="santa" aria-label="Kurz Schnee und Jingle Bells" title="Schneien lassen">
+  <svg viewBox="0 0 32 32" aria-hidden="true">
+   <circle cx="16" cy="18.5" r="8.2" fill="#f0d2b4"/>
+   <path d="M8.2 16.2c1.4-6.4 14.2-6.4 15.6 0 .2.8-.4 1.4-1.2 1.2-2.2-.6-11-.6-13.2 0-.8.2-1.4-.4-1.2-1.2z" fill="#b4332a"/>
+   <path d="M10.4 10.8c1.8-4.6 9.4-4.6 11.2 0" fill="#b4332a"/>
+   <circle cx="22.8" cy="8.2" r="2.1" fill="#f4efe8"/>
+   <path d="M9.6 20.6c1.8 5.2 11 5.2 12.8 0-2.2 1.5-10.6 1.5-12.8 0z" fill="#f4efe8"/>
+   <circle cx="13.2" cy="17.6" r=".9" fill="#2a1c14"/>
+   <circle cx="18.8" cy="17.6" r=".9" fill="#2a1c14"/>
+  </svg>
+ </button>
  <details id="appMenu">
   <summary>Menü</summary>
   <div class="menu-panel">
@@ -427,6 +438,7 @@
  </div>
 </dialog>
 
+<div id="snow" hidden aria-hidden="true"></div>
 <script type="module" src="/src/main.js"></script>
 </body>
 </html>

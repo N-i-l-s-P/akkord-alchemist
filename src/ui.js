@@ -19,7 +19,8 @@ import {
 } from './session.js';
 import { bootLibrary, createMemoryStore, openSessionStore } from './sessionStore.js';
 import { build, chordPreviewABC, groove, newGroove, restoreGroove, toABC } from './arrange.js';
-import { ctx, getAudio, hint } from './audio.js';
+import { ctx, getAudio, hint, resumeAudio } from './audio.js';
+import { playJingle } from './jingle.js';
 import { buildSimpleBrief, buildSongIdeaSeed } from './brief.js';
 import { encodeWav, save } from './export.js';
 import {
@@ -77,6 +78,7 @@ let soundingBpm = 72;
 let pausedBeats = 0;
 let tempoTimer;
 let emotionTimer = 0;
+let snowTimer = 0;
 let changedHighlightAge = 0;
 let changedHighlightHeard = 0;
 let changedHighlightOn = false;
@@ -2709,6 +2711,27 @@ function setupInfoBadges() {
   });
 }
 
+function startSnow() {
+  const snow = $('snow');
+  if (!snow || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (!snow.childElementCount) {
+    for (let i = 0; i < 36; i++) {
+      const flake = document.createElement('i');
+      flake.style.left = `${Math.random() * 100}%`;
+      flake.style.animationDelay = `${Math.random() * 1.4}s`;
+      flake.style.animationDuration = `${2.2 + Math.random() * 1.6}s`;
+      snow.append(flake);
+    }
+  }
+  snow.hidden = false;
+  document.body.classList.add('is-snowing');
+  clearTimeout(snowTimer);
+  snowTimer = setTimeout(() => {
+    document.body.classList.remove('is-snowing');
+    snow.hidden = true;
+  }, 5600);
+}
+
 function setupWorkbench() {
   const menu = $('appMenu');
   document.addEventListener('click', event => {
@@ -2722,6 +2745,10 @@ function setupWorkbench() {
   };
   renderEmotions();
   setupInfoBadges();
+  if ($('santa')) $('santa').onclick = () => {
+    startSnow();
+    resumeAudio().then((audio) => playJingle(audio)).catch(() => {});
+  };
   $('editKeeper').onclick = event => editIdea(keepers.find(k => k.id === keeperPlayingId), event);
   $('stopKeeper').onclick = stop;
   $('closeComposer').onclick = () => openArea(null);

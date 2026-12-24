@@ -36,6 +36,9 @@ describe('playbar restore actions', () => {
     expect(html).toContain('Rückgängig-Pfeil bleibt');
     expect(html).toContain('<strong>Score</strong>');
     expect(html).toContain('Eine neue Form ersetzt die vorige');
+    expect(html.indexOf('<h1>Akkord-Alchemist</h1>')).toBeLessThan(html.indexOf('id="santa"'));
+    expect(html.indexOf('id="santa"')).toBeLessThan(html.indexOf('id="appMenu"'));
+    expect(html).toContain('id="snow"');
     expect(html).not.toContain('Notenblatt anzeigen');
     expect(html).not.toContain('Notenblatt ausblenden');
     expect(html).toContain('<summary>Expert</summary>');
@@ -269,6 +272,19 @@ describe('playbar restore actions', () => {
     expect(ui).toMatch(/startProgress\([\s\S]*clearChangedHighlight/);
     expect(ui).toMatch(/function undoEmotionStep\([\s\S]*emotionsAtOriginal[\s\S]*clearChangedHighlight/);
     expect(css).toMatch(/#tiles \.tile\.changed/);
+  });
+
+  it('lets the santa beside the app name start a short snowfall', () => {
+    const ui = readFileSync(new URL('./ui.js', import.meta.url), 'utf8');
+    const css = readFileSync(new URL('./style.css', import.meta.url), 'utf8');
+    expect(html).toMatch(/id="santa"[^>]*aria-label="[^"]*Schnee/);
+    expect(ui).toMatch(/function startSnow\(/);
+    expect(ui).toMatch(/\$\('santa'\)/);
+    expect(ui).toMatch(/playJingle\(/);
+    expect(ui).toMatch(/,\s*5600\)/);
+    expect(css).toMatch(/animation:snowfall linear infinite/);
+    expect(css).toMatch(/body\.is-snowing #snow/);
+    expect(css).toMatch(/prefers-reduced-motion:\s*reduce[\s\S]*#snow/);
   });
 
   it('labels groove holds as Figur and Bass with a lock icon', () => {

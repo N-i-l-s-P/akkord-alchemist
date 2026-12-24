@@ -136,9 +136,14 @@ function rememberAudio(key, buffer) {
   return buffer;
 }
 
-export async function getAudio(view, abcText, program) {
+export async function resumeAudio() {
   ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
   await ctx.resume();
+  return ctx;
+}
+
+export async function getAudio(view, abcText, program) {
+  await resumeAudio();
   const key = `${program || ''}|${offline ? 'own' : 'sample'}|${abcText}`;
   if (audioCache.has(key)) return audioCache.get(key);
   const voices = programsFromAbc(abcText);
