@@ -108,6 +108,8 @@ button.main{
 button.main:hover{filter:brightness(1.06)}
 
 .groove-locks{align-items:center}
+.groove-locks button{display:inline-flex;align-items:center;gap:6px}
+.groove-locks button svg{width:14px;height:14px;display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .groove-locks button[aria-pressed="true"],
 #holdBpm[aria-pressed="true"]{
   border-color:var(--copper);
@@ -382,7 +384,7 @@ textarea{width:100%;box-sizing:border-box;font:13px/1.5 ui-monospace,monospace}
   #tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
   #variant{min-width:0;max-width:calc(100vw - 32px)}
   #info{margin:0;flex-basis:100%;order:3}
-  .tools{gap:0;justify-content:space-between;font-size:.88rem}
+  .tools{gap:18px;justify-content:flex-start;font-size:.88rem}
   .playbar{padding:6px 10px}
   .playbar .player-btn{width:36px;height:36px}
   .playbar button{padding:6px 8px;font-size:.82rem}

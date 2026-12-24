@@ -38,6 +38,8 @@ describe('playbar restore actions', () => {
     expect(html).not.toContain('id="regroove"');
     expect(html).toContain('id="midiIn"');
     const css = readFileSync(new URL('./style.css', import.meta.url), 'utf8');
+    expect(css).toMatch(/\.tools\{[^}]*gap:\s*18px/);
+    expect(css).not.toMatch(/\.tools\{[^}]*justify-content:\s*space-between/);
     expect(css).not.toMatch(/#fineTune[^{]*\{[^}]*display:\s*none/);
     expect(css).toMatch(/#keeperExtras\[hidden\][^{]*checkbox/);
     expect(css).not.toMatch(/keeper-fields>:not\(\.keeper-title\)/);
@@ -155,5 +157,18 @@ describe('playbar restore actions', () => {
     expect(live).toMatch(/bars:\s*variants\[current\]\.bars/);
     expect(ui).toMatch(/function rememberLoop\([\s\S]*setTiming/);
     expect(ui).toMatch(/function rememberLoop\([\s\S]*activeTake\(\)\?\.bars/);
+  });
+
+  it('labels groove holds as Figur and Bass with a lock icon', () => {
+    const ui = readFileSync(new URL('./ui.js', import.meta.url), 'utf8');
+    const locks = html.slice(html.indexOf('groove-locks'), html.indexOf('id="previewPaper"'));
+    expect(locks).toContain('id="lockFigure"');
+    expect(locks).toContain('id="lockBass"');
+    expect(locks).toMatch(/id="lockFigure"[\s\S]*?>\s*(?:<span>)?Figur/);
+    expect(locks).toMatch(/id="lockBass"[\s\S]*?>\s*(?:<span>)?Bass/);
+    expect(locks).not.toMatch(/>\s*Figur halten\s*</);
+    expect(locks).not.toMatch(/>\s*Bass halten\s*</);
+    expect(locks).toContain('<svg');
+    expect(ui).toMatch(/function setGrooveLock\([\s\S]*svg/);
   });
 });
