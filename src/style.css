@@ -349,7 +349,7 @@ textarea{width:100%;box-sizing:border-box;font:13px/1.5 ui-monospace,monospace}
   #worlds span{font-size:.78rem}
 }
 @media(max-width:640px){
-  :root{--playbar-h:244px;--footer-h:44px}
+  :root{--playbar-h:112px;--footer-h:44px}
   main{padding:20px 14px calc(var(--footer-h) + 20px)}
   body.has-playbar main{padding-bottom:calc(var(--footer-h) + var(--playbar-h) + 20px)}
   h1{font-size:1.3rem}
@@ -366,9 +366,13 @@ textarea{width:100%;box-sizing:border-box;font:13px/1.5 ui-monospace,monospace}
   #rememberIdea{width:100%}
   #discoveryBars>div{gap:1px}
   .beat-strip>div{gap:1px}
+  #transport.simple{flex-wrap:wrap}
   #transport.simple .playbar-meta{display:none}
-  #transport.simple .playbar-actions{flex:1;gap:6px}
-  #transport.simple #remember{flex:1;justify-content:center;line-height:1.2}
+  #transport.simple .playbar-actions{flex:1 1 100%;flex-wrap:nowrap;gap:4px;margin-left:0;justify-content:stretch}
+  #transport.simple .playbar-actions>button{flex:0 0 auto;min-width:0;padding:6px 7px;font-size:.75rem;white-space:nowrap}
+  #transport.simple .hear-mode{flex:1 1 auto;display:flex;flex-wrap:nowrap;min-width:0;gap:4px}
+  #transport.simple .hear-mode button{flex:1 1 0;min-width:0;padding:6px 4px;font-size:.75rem;white-space:nowrap}
+  #transport.simple #remember{justify-content:center;line-height:1.2;white-space:nowrap}
   #transport.simple .playbar-transport{flex-shrink:0}
   #tempoControl{flex:1 1 9rem;justify-content:center;gap:6px;flex-wrap:wrap}
   #tempoSlider{font-size:.72rem}

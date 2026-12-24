@@ -124,4 +124,36 @@ describe('playbar restore actions', () => {
     expect(ui).toMatch(/querySelectorAll\('i'\)/);
     expect(ui).toMatch(/createElement\('div'\)/);
   });
+
+  it('keeps one play-pause button and adds a from-start play control', () => {
+    const ui = readFileSync(new URL('./ui.js', import.meta.url), 'utf8');
+    const css = readFileSync(new URL('./style.css', import.meta.url), 'utf8');
+    expect(playbar).toContain('id="play"');
+    expect(playbar).toContain('id="playFromStart"');
+    expect(playbar.indexOf('id="play"')).toBeLessThan(playbar.indexOf('id="playFromStart"'));
+    expect(playbar).toMatch(/id="playFromStart"[^>]*aria-label="Ab Beginn"|aria-label="Ab Beginn"[^>]*id="playFromStart"/);
+    expect(ui).toMatch(/\$\('playFromStart'\)\.onclick/);
+    expect(ui).toMatch(/playSelected\(0\)/);
+    expect(ui).toMatch(/pausedBeats = 0/);
+    expect(css).toMatch(/@media\(max-width:640px\)\{[\s\S]*#transport\.simple \.playbar-actions\{[^}]*flex:\s*1 1 100%/);
+    expect(css).toMatch(/@media\(max-width:640px\)\{[\s\S]*#transport\.simple \.playbar-actions\{[^}]*flex-wrap:\s*nowrap/);
+    expect(css).toMatch(/@media\(max-width:640px\)\{[\s\S]*#transport\.simple \.playbar-actions>button\{[^}]*white-space:\s*nowrap/);
+    expect(css).toMatch(/@media\(max-width:640px\)\{[\s\S]*#transport\.simple \.hear-mode\{[^}]*flex:\s*1 1 auto/);
+  });
+
+  it('uses the compact playbar in edit mode as well as discovery', () => {
+    const ui = readFileSync(new URL('./ui.js', import.meta.url), 'utf8');
+    expect(ui).toMatch(/\$\('transport'\)\.classList\.toggle\('simple',\s*true\)/);
+    expect(ui).toMatch(/for \(const id of \['rewind', 'stop', 'loop', 'playBars'\]\) \$\(id\)\.hidden = true/);
+    expect(ui).toMatch(/hearOrigin'\)\.parentElement\.hidden = discovery \? !discoveryChanged\(discovery\) : draft/);
+    expect(ui).toMatch(/function loopOn\(\) \{[\s\S]*return true;/);
+  });
+
+  it('keeps edit-mode loops on the musical length even before the score is timed', () => {
+    const ui = readFileSync(new URL('./ui.js', import.meta.url), 'utf8');
+    const live = ui.slice(ui.indexOf('function liveExportItem'), ui.indexOf('function currentExportTargets'));
+    expect(live).toMatch(/bars:\s*variants\[current\]\.bars/);
+    expect(ui).toMatch(/function rememberLoop\([\s\S]*setTiming/);
+    expect(ui).toMatch(/function rememberLoop\([\s\S]*activeTake\(\)\?\.bars/);
+  });
 });

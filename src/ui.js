@@ -254,7 +254,7 @@ function stop() {
 
 function loopOn() {
   if (audioTarget === 'keeper') return !!keepers.find(k => k.id === keeperPlayingId)?.loop;
-  return discovery ? true : editLoop;
+  return true;
 }
 
 function canLoopPlayback() {
@@ -263,10 +263,12 @@ function canLoopPlayback() {
 
 function rememberLoop(buf, score, item) {
   playBuffer = buf;
+  const bpm = tempoOf(item || {});
+  score?.setTiming?.(bpm);
   playLoopSeconds = musicalLoopSeconds({
     totalTime: score?.getTotalTime?.(),
-    bars: item?.bars?.length,
-    bpm: tempoOf(item || {}),
+    bars: item?.bars?.length || activeTake()?.bars?.length,
+    bpm,
     bufferDuration: buf?.duration || 0,
   });
   playDuration = canLoopPlayback() && playLoopSeconds > 0 ? playLoopSeconds : (buf?.duration || 0);
@@ -627,7 +629,9 @@ function syncHeart() {
     (playing && soundingBpm !== tempoOf(selectedPlayItem() ?? {}));
   const name = discovery?.name ?? (hearSource === 'origin' ? 'Original' : 'Idee');
   const label = `${name} ${saved ? 'gespeichert' : 'speichern'}`;
-  if ($('heartLabel').textContent !== label) $('heartLabel').textContent = label;
+  heart.setAttribute('aria-label', label);
+  const short = saved ? 'Gespeichert' : 'Speichern';
+  if ($('heartLabel').textContent !== short) $('heartLabel').textContent = short;
   if ($('rememberIdea')) {
     $('rememberIdea').textContent = saved ? 'Diese Idee gemerkt' : 'Diese Idee merken';
     $('rememberIdea').disabled = status === 'empty' || status === 'full' || !!(audioTarget && audioTarget !== 'play') ||
@@ -705,18 +709,17 @@ function syncPlaybar() {
   const auditioned = keeperPlayingId && keepers.find(k => k.id === keeperPlayingId);
   const draft = audioTarget === 'previewDraft';
   const has = !!(take || auditioned || draft);
-  const simple = !!discovery || draft;
   const tempoLocked = hearSource === 'origin';
   if ($('playbar')) $('playbar').hidden = !has;
   document.body.classList.toggle('has-playbar', has);
   $('transport').hidden = !!auditioned;
   $('keeperAudition').hidden = !auditioned;
   $('keeperPlaying').textContent = auditioned ? auditioned.name : '';
-  $('transport').classList.toggle('simple', simple);
-  for (const id of ['rewind', 'stop', 'loop', 'playBars']) $(id).hidden = simple;
+  $('transport').classList.toggle('simple', true);
+  for (const id of ['rewind', 'stop', 'loop', 'playBars']) $(id).hidden = true;
   const active = audioTarget === 'play';
   $('play').hidden = draft;
-  $('stop').hidden = simple && !draft;
+  if ($('playFromStart')) $('playFromStart').hidden = draft;
   $('play').title = active ? 'Pause' : 'Abspielen';
   $('play').setAttribute('aria-label', $('play').title);
   $('play').querySelector('path').setAttribute('d', active ? 'M6 5h4v14H6zm8 0h4v14h-4z' : PLAY_PATH);
@@ -735,8 +738,8 @@ function syncPlaybar() {
   $('bpm').value = bpm;
   $('bpm').setAttribute('aria-valuetext', `${bpm} BPM`);
   $('tempoValue').textContent = `${origin && !draft ? 'Original · ' : ''}${playing ? soundingBpm : bpm} BPM`;
-  $('hearOrigin').parentElement.hidden = discovery ? !discoveryChanged(discovery) : simple;
-  $('transport').classList.toggle('comparing', !!discovery && discoveryChanged(discovery));
+  $('hearOrigin').parentElement.hidden = discovery ? !discoveryChanged(discovery) : draft;
+  $('transport').classList.toggle('comparing', !draft && (!discovery || discoveryChanged(discovery)));
   // Restore actions stay out of the beginner flow; hearing Original is enough.
   $('restoreStart').hidden = true;
   $('previousTake').hidden = true;
@@ -1872,6 +1875,7 @@ function liveExportItem() {
     program: $('prog').value,
     bpm: editBpm,
     selected: false,
+    bars: variants[current].bars,
     ...liveBriefs,
   };
 }
@@ -2896,6 +2900,14 @@ export async function init() {
     }
     const item = selectedPlayItem();
     if (item) playSelected(offsetAtTempo(pausedBeats, 60, tempoOf(item), activeTake()?.bars.length));
+  };
+  $('playFromStart').onclick = () => {
+    if (!discovery && !requireVariants('Abspielen')) return;
+    pausedBeats = 0;
+    playBar = 1;
+    if ($('playProgress')) $('playProgress').style.width = '0%';
+    syncBeatStrip(0, false);
+    playSelected(0);
   };
   $('stop').onclick = () => {
     stop();
