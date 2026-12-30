@@ -380,6 +380,15 @@ describe('playbar restore actions', () => {
     expect(ui).toContain('Skalen-Entwurf an deine Folge angehängt');
   });
 
+  it('keeps the surprise button readable on the dark world card', () => {
+    const css = readFileSync(new URL('./style.css', import.meta.url), 'utf8');
+    expect(html).toContain('class="main" id="all"');
+    expect(css).toMatch(/button\.main\{[^}]*color:var\(--bg\)/);
+    expect(css).toMatch(/#worlds button\{[^}]*background:linear-gradient/);
+    expect(css).toMatch(/#worlds #all\{[^}]*color:var\(--text\)/);
+    expect(css).toMatch(/#worlds #all span\{color:var\(--muted\)\}/);
+  });
+
   it('only generates into an empty grid', () => {
     const ui = readFileSync(new URL('./ui.js', import.meta.url), 'utf8');
     expect(ui).toContain("$('tapGenerate').disabled = !empty");
