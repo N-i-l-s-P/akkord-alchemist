@@ -37,3 +37,12 @@ export function highlightLoopDone(age, loopSeconds) {
   const loop = Number(loopSeconds) || 0;
   return loop > 0 && (Number(age) || 0) >= loop - 0.005;
 }
+
+// How full one grid tile is at a musical position measured in bars:
+// played bars stay full, the sounding bar fills left to right over its
+// own duration, later bars stay empty.
+export function gridFill(positionBars, barIndex) {
+  const pos = Number(positionBars);
+  if (!Number.isFinite(pos)) return 0;
+  return Math.min(1, Math.max(0, pos - barIndex));
+}

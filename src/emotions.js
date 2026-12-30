@@ -15,28 +15,83 @@ export const EMOTIONS = [
   { id: 'ueberraschender', label: 'Überraschender' },
 ];
 
-const DARK = { '': 'm', add9: 'madd9', sus2: 'm7', maj7: 'm7', maj9: 'm9', '7': 'm7', '7sus4': 'm7', m: 'm9', m7: 'm9', madd9: 'm9', sus4: 'm', m9: 'm7' };
-const BRIGHT = { '': 'add9', add9: 'sus2', sus2: '', m: '', m7: 'add9', m9: 'maj9', madd9: 'add9', '7': '', '7sus4': 'sus2', sus4: '', dim: 'm', m7b5: 'm7', maj7: 'add9', maj9: 'add9', '7b9': '7' };
-const DREAM = { '': 'sus2', add9: 'sus2', sus2: 'add9', maj7: 'maj9', maj9: 'sus2', m: 'madd9', m7: 'm9', m9: 'madd9', madd9: 'm9', '7': '7sus4', '7sus4': 'sus2', sus4: 'sus2' };
-const DRAMA = { '': '7', add9: '7', maj7: '7', maj9: '7', m: 'm7', m7: '7b9', m9: '7b9', madd9: '7b9', sus2: '7sus4', sus4: '7sus4', '7': '7b9', '7sus4': '7b9', '7b9': '7' };
-const SURPRISE = { '': 'maj7#11', add9: 'maj7#11', sus2: '7sus4', maj7: '7#11', maj9: 'maj7#11', m: 'm7b5', m7: '7b9', m9: '7#11', madd9: 'm7b5', '7': '7#11', '7sus4': '7#11', sus4: '7#11', '7b9': '7#11' };
-const INTIMATE = { '': 'add9', add9: '', sus2: '', maj7: 'add9', maj9: 'maj7', m: 'madd9', m7: 'm', m9: 'm7', madd9: 'm', '7': '7sus4', '7sus4': 'sus4', sus4: 'sus2', '7b9': 'm7' };
-const EPIC = { '': 'maj7', add9: 'maj9', sus2: 'add9', maj7: 'maj9', maj9: 'maj7#11', m: 'm7', m7: 'm9', m9: 'm7', madd9: 'm9', '7': '9', '9': '13', '7sus4': '9', sus4: '7sus4', '7b9': '7' };
-const COLORS = {
-  melancholischer: DARK,
-  hoffnungsvoller: BRIGHT,
-  vertraeumter: DREAM,
-  dramatischer: DRAMA,
-  intimer: INTIMATE,
-  epischer: EPIC,
-  ueberraschender: SURPRISE,
+// A feeling colours the whole progression on the first click, not one bar
+// at a time. Each of the three steps is an intensity stage with its own
+// palette; roots, locks, tempo and groove stay, only chord colours move.
+// Targets are small arrays so neighbouring bars keep some variety instead
+// of all landing on the same quality.
+const MAJOR = ['', 'add9', 'maj7', 'maj9', 'sus2', 'sus4', 'maj7#11'];
+const MINOR = ['m', 'm7', 'madd9', 'm9'];
+const DOMINANT = ['7', '9', '13', '7b9', '7sus4', '7#11'];
+const DARK_QUALITIES = ['dim', 'm7b5'];
+
+function stage(...groups) {
+  const table = {};
+  for (const [qualities, targets] of groups) {
+    for (const q of qualities) table[q] = targets;
+  }
+  return table;
+}
+
+const STAGES = {
+  melancholischer: [
+    stage([MAJOR, ['madd9', 'm7']], [MINOR, ['m9', 'madd9']], [DOMINANT, ['m7', 'm9']], [DARK_QUALITIES, ['m7b5', 'm7']]),
+    stage([MAJOR, ['m9', 'm7']], [MINOR, ['m9', 'm7']], [DOMINANT, ['m9', 'm7']], [DARK_QUALITIES, ['m7b5', 'm9']]),
+    stage([MAJOR, ['m7b5', 'm9']], [MINOR, ['m7b5', 'm9']], [DOMINANT, ['m7b5', 'm9']], [DARK_QUALITIES, ['m7b5', 'dim']]),
+  ],
+  hoffnungsvoller: [
+    stage([MAJOR, ['add9', 'maj7']], [MINOR, ['add9', 'maj7']], [DOMINANT, ['9', 'add9']], [DARK_QUALITIES, ['m7', 'add9']]),
+    stage([MAJOR, ['maj9', 'maj7#11']], [MINOR, ['maj9', 'maj7']], [DOMINANT, ['13', '9']], [DARK_QUALITIES, ['add9', 'maj7']]),
+    stage([MAJOR, ['maj7#11', 'sus2']], [MINOR, ['maj7#11', 'maj9']], [DOMINANT, ['13', 'maj7#11']], [DARK_QUALITIES, ['maj7', 'sus2']]),
+  ],
+  vertraeumter: [
+    stage([MAJOR, ['sus2', 'maj9']], [MINOR, ['m9', 'madd9']], [DOMINANT, ['7sus4', 'sus2']], [DARK_QUALITIES, ['sus2', 'm9']]),
+    stage([MAJOR, ['maj7#11', 'sus2']], [MINOR, ['m9', 'madd9']], [DOMINANT, ['7sus4', 'maj7#11']], [DARK_QUALITIES, ['m9', 'sus2']]),
+    stage([MAJOR, ['maj7#11', 'sus2']], [MINOR, ['madd9', 'm9']], [DOMINANT, ['sus2', '7sus4']], [DARK_QUALITIES, ['sus2', 'madd9']]),
+  ],
+  dramatischer: [
+    stage([MAJOR, ['7', '7sus4']], [MINOR, ['m7', '7']], [DOMINANT, ['7b9', '7']], [DARK_QUALITIES, ['dim', '7b9']]),
+    stage([MAJOR, ['7b9', '7']], [MINOR, ['7b9', 'm7']], [DOMINANT, ['7b9', '7#11']], [DARK_QUALITIES, ['dim', '7b9']]),
+    stage([MAJOR, ['7b9', '7#11']], [MINOR, ['7b9', 'dim']], [DOMINANT, ['7#11', '7b9']], [DARK_QUALITIES, ['dim', '7b9']]),
+  ],
+  intimer: [
+    stage([MAJOR, ['add9', 'maj7']], [MINOR, ['madd9', 'm7']], [DOMINANT, ['7sus4', 'add9']], [DARK_QUALITIES, ['m7', 'madd9']]),
+    stage([MAJOR, ['add9', '']], [MINOR, ['madd9', 'm']], [DOMINANT, ['sus4', 'add9']], [DARK_QUALITIES, ['m', 'madd9']]),
+    stage([MAJOR, ['', 'sus2']], [MINOR, ['m', 'sus2']], [DOMINANT, ['sus4', '']], [DARK_QUALITIES, ['m', 'sus2']]),
+  ],
+  epischer: [
+    stage([MAJOR, ['maj7', 'maj9']], [MINOR, ['m7', 'm9']], [DOMINANT, ['9', '13']], [DARK_QUALITIES, ['m7', '9']]),
+    stage([MAJOR, ['maj9', 'maj7#11']], [MINOR, ['m9', 'm7']], [DOMINANT, ['13', '9']], [DARK_QUALITIES, ['m9', '13']]),
+    stage([MAJOR, ['maj7#11', 'maj9']], [MINOR, ['m9', 'madd9']], [DOMINANT, ['13', '7#11']], [DARK_QUALITIES, ['m9', '13']]),
+  ],
+  ueberraschender: [
+    stage([MAJOR, ['maj7#11', '7sus4']], [MINOR, ['m7b5', '7b9']], [DOMINANT, ['7#11', '7b9']], [DARK_QUALITIES, ['m7b5', 'dim']]),
+    stage([MAJOR, ['7#11', 'maj7#11']], [MINOR, ['7b9', 'm7b5']], [DOMINANT, ['7#11', '7b9']], [DARK_QUALITIES, ['dim', '7b9']]),
+    stage([MAJOR, ['7#11', 'maj7#11']], [MINOR, ['m7b5', '7#11']], [DOMINANT, ['7b9', '7#11']], [DARK_QUALITIES, ['dim', 'm7b5']]),
+  ],
 };
 
-const DENSE = [
-  { up: 'x-x-x-x-', alt: 'x--x-x-x', fill: 'x-x-xx-x', bass: 'R-R-R-R-', dyn: '!mf!' },
-  { up: 'x--x-x-x', alt: 'x-x--x-x', fill: 'x-x-x--x', bass: 'R-R-F-R-', dyn: '!f!' },
-  { up: 'x-x--x-x', alt: 'x--xx-x-', fill: 'xx-x-x-x', bass: 'R-F-R-A-', dyn: '!mf!' },
-  { up: 'xx-x-x-x', alt: 'x-x-x-xx', fill: 'x-xx-x-x', bass: 'R-R-R-F-', dyn: '!f!' },
+// Grooviger means syncopation, not straight quarter-note hits: offbeat
+// chord stabs, rests and bass anticipations, denser at every step.
+const GROOVE_STAGES = [
+  [
+    { up: 'x.xx.x.-', alt: '.xx-x.x-', fill: 'x.x-0123', bass: 'R..R.R.A', dyn: '!mf!' },
+    { up: '.xx-x.x-', alt: 'x.x-xx.-', fill: 'x--x.x-x', bass: 'R.R-.R.A', dyn: '!mf!' },
+    { up: 'x.x-xx.-', alt: 'xx-x.x.-', fill: '.x-x3210', bass: 'R..R.F.A', dyn: '!f!' },
+    { up: 'xx-x.x.-', alt: 'x.xx.x.-', fill: '0123x.x-', bass: '.R.R.R.A', dyn: '!f!' },
+  ],
+  [
+    { up: 'x.xx.xx.', alt: '.xx.xx.x', fill: 'x.xx0123', bass: 'R.R.R.RA', dyn: '!f!' },
+    { up: '.xx.xx.x', alt: 'xx.xx.x-', fill: '.xx.3210', bass: 'R..ROR.A', dyn: '!f!' },
+    { up: 'xx.xx.x-', alt: 'x.x.xx.x', fill: 'xx.x0123', bass: '.R.R.RFA', dyn: '!f!' },
+    { up: 'x.x.xx.x', alt: 'x.xx.xx.', fill: '0123x.xx', bass: 'R.OR.R.A', dyn: '!f!' },
+  ],
+  [
+    { up: 'x.xx.xxx', alt: '.xxx.xx.', fill: 'x.xx0123', bass: 'R.ROR.RA', dyn: '!f!' },
+    { up: '.xxx.xx.', alt: 'xx.xx.xx', fill: '.xx.3210', bass: 'R.OROR.A', dyn: '!f!' },
+    { up: 'xx.xx.xx', alt: 'x.xxx.xx', fill: 'xx.x0123', bass: '.R.RORFA', dyn: '!f!' },
+    { up: 'x.xxx.xx', alt: 'x.xx.xxx', fill: '0123x.xx', bass: 'R.ROROFA', dyn: '!f!' },
+  ],
 ];
 function barSignature(bar) {
   return (bar || []).map((chord) => `${chord.root}:${chord.q || ''}:${chord.bass ?? ''}`).join(' ');
@@ -95,22 +150,20 @@ function locked(take, index) {
   return (take.locks || []).some(([i]) => +i === index);
 }
 
-function recolor(take, table, count, skip = 0) {
-  const open = take.bars.map((_, index) => index).filter((index) => !locked(take, index));
-  if (!open.length) return 0;
+function recolor(take, table, skip = 0) {
   let changed = 0;
-  for (let n = 0; n < open.length && changed < count; n++) {
-    const index = open[(skip + n) % open.length];
-    const bar = take.bars[index];
-    const next = bar.map((chord) => {
-      const q = table[chord.q] || Object.values(table)[0];
-      return q && q !== chord.q ? { ...chord, q } : chord;
+  take.bars.forEach((bar, index) => {
+    if (locked(take, index)) return;
+    const next = bar.map((chord, chordIndex) => {
+      const targets = table[chord.q] || Object.values(table)[0];
+      const q = targets[(index + chordIndex + skip) % targets.length];
+      return q !== chord.q ? { ...chord, q } : chord;
     });
     if (next.some((chord, i) => chord.q !== bar[i].q)) {
       take.bars[index] = next;
       changed += 1;
     }
-  }
+  });
   return changed;
 }
 
@@ -148,11 +201,11 @@ function paint(take) {
 function step(take, id, level) {
   const skip = Number(take.emotionSkip?.[id]) || 0;
   if (id === 'grooviger') {
-    const shift = skip + level;
-    setGroove(take, DENSE.map((sec, i) => ({ ...DENSE[(i + shift) % DENSE.length], dyn: level === 1 ? '!mf!' : '!f!' })), level === 1 ? 'mittel' : 'lebhaft');
+    const patterns = GROOVE_STAGES[level - 1];
+    setGroove(take, patterns.map((sec, i) => ({ ...patterns[(i + skip) % patterns.length] })), 'lebhaft');
     return;
   }
-  recolor(take, COLORS[id], level === 1 ? 1 : 2, skip + level - 1);
+  recolor(take, STAGES[id][level - 1], skip);
 }
 
 export function applyEmotion(take, id) {

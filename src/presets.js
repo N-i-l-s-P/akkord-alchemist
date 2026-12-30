@@ -375,3 +375,31 @@ export function rollProgression({ poolId = 'all', bars = 8, avoid = '', bias = [
   } while (text === avoid && guard < 12);
   return { text, label, bpm, poolId: id };
 }
+
+/** Bekannte Folgen, vereinfacht auf einen Akkord pro Takt. */
+export const KNOWN_PRESETS = [
+  { name: 'Pachelbel Kanon', by: 'Johann Pachelbel', group: 'Klassik', keyId: 'd-dur', bpm: 72, chords: ['D', 'A', 'Bm', 'F#m', 'G', 'D', 'G', 'A'] },
+  { name: 'Air', by: 'Johann Sebastian Bach', group: 'Klassik', keyId: 'd-dur', bpm: 60, chords: ['D', 'F#m', 'Bm', 'F#m', 'G', 'D', 'Em', 'A'] },
+  { name: 'Für Elise', by: 'Ludwig van Beethoven', group: 'Klassik', keyId: 'a-moll', bpm: 72, chords: ['Am', 'E', 'Am', 'E', 'C', 'G', 'Am', 'E'] },
+  { name: 'Ode an die Freude', by: 'Ludwig van Beethoven', group: 'Klassik', keyId: 'd-dur', bpm: 96, chords: ['D', 'A', 'D', 'G', 'D', 'A', 'D', 'A'] },
+  { name: 'Andalusische Kadenz', by: 'Flamenco', group: 'Klassik', keyId: 'a-moll', bpm: 84, chords: ['Am', 'G', 'F', 'E', 'Am', 'G', 'F', 'E'] },
+  { name: 'Let It Be', by: 'The Beatles', group: 'Pop & Rock', keyId: 'c-dur', bpm: 72, chords: ['C', 'G', 'Am', 'F', 'C', 'G', 'F', 'C'] },
+  { name: 'Hallelujah', by: 'Leonard Cohen', group: 'Pop & Rock', keyId: 'c-dur', bpm: 72, chords: ['C', 'Am', 'C', 'Am', 'F', 'G', 'C', 'G'] },
+  { name: 'Stand by Me', by: 'Ben E. King', group: 'Pop & Rock', keyId: 'c-dur', bpm: 104, chords: ['C', 'Am', 'F', 'G', 'C', 'Am', 'F', 'G'] },
+  { name: 'With or Without You', by: 'U2', group: 'Pop & Rock', keyId: 'd-dur', bpm: 110, chords: ['D', 'A', 'Bm', 'G', 'D', 'A', 'Bm', 'G'] },
+  { name: 'House of the Rising Sun', by: 'The Animals', group: 'Pop & Rock', keyId: 'a-moll', bpm: 84, chords: ['Am', 'C', 'D', 'F', 'Am', 'C', 'E', 'E'] },
+  { name: 'Country Roads', by: 'John Denver', group: 'Pop & Rock', keyId: 'g-dur', bpm: 82, chords: ['G', 'Em', 'D', 'C', 'G', 'Em', 'D', 'C'] },
+  { name: 'Über den Wolken', by: 'Reinhard Mey', group: 'Pop & Rock', keyId: 'g-dur', bpm: 100, chords: ['G', 'D', 'C', 'G', 'G', 'D', 'C', 'D'] },
+  { name: 'Greensleeves', by: 'Traditionell', group: 'Klassik', keyId: 'a-moll', bpm: 84, chords: ['Am', 'C', 'G', 'Em', 'Am', 'E', 'Am', 'E'] },
+  { name: 'Scarborough Fair', by: 'Traditionell', group: 'Klassik', keyId: 'd-moll', bpm: 72, chords: ['Dm', 'Dm', 'C', 'Dm', 'F', 'C', 'Dm', 'Dm'] },
+  { name: 'Imagine', by: 'John Lennon', group: 'Pop & Rock', keyId: 'c-dur', bpm: 76, chords: ['C', 'Cmaj7', 'F', 'F', 'C', 'Cmaj7', 'F', 'F'] },
+  { name: 'No Woman, No Cry', by: 'Bob Marley', group: 'Pop & Rock', keyId: 'c-dur', bpm: 80, chords: ['C', 'G', 'Am', 'F', 'C', 'F', 'C', 'G'] },
+  { name: 'Someone Like You', by: 'Adele', group: 'Pop & Rock', keyId: 'g-dur', bpm: 68, chords: ['G', 'D', 'Em', 'C', 'G', 'D', 'Em', 'C'] },
+  { name: 'Perfect', by: 'Ed Sheeran', group: 'Pop & Rock', keyId: 'g-dur', bpm: 64, chords: ['G', 'Em', 'C', 'D', 'G', 'Em', 'C', 'D'] },
+  { name: 'Viva la Vida', by: 'Coldplay', group: 'Pop & Rock', keyId: 'c-dur', bpm: 138, chords: ['C', 'D', 'G', 'Em', 'C', 'D', 'G', 'Em'] },
+  { name: 'Sultans of Swing', by: 'Dire Straits', group: 'Pop & Rock', keyId: 'd-moll', bpm: 148, chords: ['Dm', 'C', 'Bb', 'A', 'Dm', 'C', 'Bb', 'A'] },
+  { name: '12-Takt-Blues', by: 'Blues-Schema', group: 'Pop & Rock', keyId: 'a-moll', bpm: 96, chords: ['A', 'D', 'A', 'A', 'D', 'D', 'A', 'A', 'E', 'D', 'A', 'E'] },
+  { name: 'What a Wonderful World', by: 'Louis Armstrong', group: 'Pop & Rock', keyId: 'c-dur', bpm: 72, chords: ['C', 'Em', 'F', 'Em', 'Dm', 'C', 'E', 'Am'] },
+  { name: 'Auld Lang Syne', by: 'Traditionell', group: 'Silvester', keyId: 'g-dur', bpm: 84, chords: ['G', 'Em', 'Am', 'D', 'G', 'C', 'D', 'G'] },
+  { name: 'Happy New Year', by: 'ABBA', group: 'Silvester', keyId: 'g-dur', bpm: 72, chords: ['G', 'B7', 'Em', 'C', 'E7', 'Am', 'D', 'G'] },
+];

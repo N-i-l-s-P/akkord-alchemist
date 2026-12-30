@@ -6,7 +6,7 @@ import { keepDiscovery } from './discovery.js';
 import { groove, normalizeGrooveOpts } from './groove.js';
 import { parse, sym, withSpelling } from './theory.js';
 import { loopCost, similarOpening } from './quality.js';
-import { WORLDS, rollWorld } from './worlds.js';
+import { rememberWorlds, WORLDS, rollWorld } from './worlds.js';
 
 function seeded(seed) {
   return () => {
@@ -48,8 +48,22 @@ describe('curated first click', () => {
   });
 
   it('offers six distinct profiles and avoids repeating a surprise', () => {
-    expect(WORLDS.map(w => w.label)).toEqual(['Mitternacht', 'Aufbruch', 'Neonregen', 'Fernweh', 'Herzschmerz', 'Kinomoment']);
-    expect(WORLDS.find(w => w.id === 'herzschmerz').program).toBe('0');
+    expect(WORLDS.map(w => w.label)).toEqual(['Mitternacht', 'Aufbruch', 'Neonregen', 'Sommerlicht', 'Caféhaus', 'Kinomoment']);
+    expect(WORLDS.find(w => w.id === 'cafehaus').program).toBe('0');
+    // Wide piano voicing sounds hollow; Kinomoment stays compact and strong.
+    expect(WORLDS.find(w => w.id === 'kinomoment').lage).toBe('kompakt');
+    // No two worlds share a full signature of instruments and groove character.
+    // Clear attacks only: no double bass, strings or pads blur the changes.
+    for (const world of WORLDS) {
+      expect(['0', '4', '24']).toContain(world.program);
+      expect(['33', '38']).toContain(world.bassProgram);
+    }
+    const signatures = WORLDS.map(w => [w.program, w.bassProgram, w.grooveSettings.character].join('/'));
+    expect(new Set(signatures).size).toBe(WORLDS.length);
+    for (const world of WORLDS) {
+      expect(world.phrases).toHaveLength(8);
+      expect(new Set(world.phrases.map(phrase => phrase.join(','))).size).toBe(8);
+    }
     for (const world of WORLDS) {
       const next = rollWorld(null, { previousId: world.id, random: () => 0 });
       expect(next.variants[0].worldId).not.toBe(world.id);
@@ -62,7 +76,7 @@ describe('curated first click', () => {
     }
   });
 
-  it.each(WORLDS.map(w => w.id))('%s avoids the last figure and key of that world', (id) => {
+  it.each(WORLDS.map(w => w.id))('%s avoids the last figure, key and phrase of that world', (id) => {
     const random = seeded(401);
     let lastByWorld = {};
     let prev;
@@ -71,8 +85,10 @@ describe('curated first click', () => {
       if (prev) {
         expect(idea.original[0].root).not.toBe(prev.original[0].root);
         expect(idea.groove[0].up).not.toBe(prev.groove[0].up);
+        const phraseOf = take => take.original.map(c => (c.root - take.original[0].root + 12) % 12).join(',');
+        expect(phraseOf(idea)).not.toBe(phraseOf(prev));
       }
-      lastByWorld = { [id]: { tonic: idea.original[0].root, up: idea.groove[0].up } };
+      lastByWorld = rememberWorlds([idea]);
       prev = idea;
     }
   });
@@ -87,12 +103,12 @@ describe('curated first click', () => {
   });
 
   it.each([
-    ['mitternacht', 64, 78, '4', '43', 'ballade', 'schlicht'],
+    ['mitternacht', 64, 78, '4', '33', 'ballade', 'schlicht'],
     ['aufbruch', 106, 124, '24', '33', 'soul', 'pulsierend'],
-    ['neonregen', 86, 100, '4', '33', 'funk', 'synkopiert'],
-    ['fernweh', 60, 74, '4', '43', 'ballade', 'schlicht'],
-    ['herzschmerz', 58, 72, '0', '43', 'ballade', 'schlicht'],
-    ['kinomoment', 74, 90, '4', '33', 'filmisch', 'pulsierend'],
+    ['neonregen', 86, 100, '4', '38', 'funk', 'synkopiert'],
+    ['sommerlicht', 90, 106, '24', '33', 'latin', 'laufend'],
+    ['cafehaus', 82, 98, '0', '33', 'shuffle', 'laufend'],
+    ['kinomoment', 70, 86, '0', '33', 'filmisch', 'pulsierend'],
   ])('%s keeps its sound across varying, playable eight-bar ideas', (id, min, max, program, bassProgram, character, bass) => {
     const random = seeded(934);
     const openings = new Set();

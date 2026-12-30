@@ -7,6 +7,9 @@ import {
   appendDraft,
   draftToFieldText,
   suggestNext,
+  tapPalette,
+  germanChordName,
+  transitionChord,
 } from './palette.js';
 import { parse, sym } from './theory.js';
 
@@ -84,5 +87,24 @@ describe('suggestNext', () => {
     expect(by.sog).toMatch(/7/);
     expect(by.weich).toMatch(/m/);
     expect(by.offen).toMatch(/sus/);
+  });
+});
+
+describe('tap palette', () => {
+  it('offers six fitting chords with German names', () => {
+    const cells = tapPalette('a-moll');
+    expect(cells.map((c) => c.symbol)).toEqual(['Am', 'C', 'Dm', 'Em', 'F', 'G']);
+    expect(cells.map((c) => c.label)).toEqual(['A-Moll', 'C-Dur', 'D-Moll', 'E-Moll', 'F-Dur', 'G-Dur']);
+    expect(germanChordName('B')).toBe('H-Dur');
+    expect(germanChordName('Bb')).toBe('B-Dur');
+    expect(germanChordName('F#m')).toBe('Fis-Moll');
+  });
+});
+
+describe('transition chord', () => {
+  it('leads into the next bar via its dominant', () => {
+    expect(transitionChord('Am', 'F')).toBe('C7');
+    expect(transitionChord('C', 'Am')).toBe('E7');
+    expect(transitionChord('E7', 'Am')).toBe('Bm7');
   });
 });

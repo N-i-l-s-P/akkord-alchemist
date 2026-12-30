@@ -221,12 +221,13 @@ export function toABC(v, opts = {}) {
   let center = 65;
   const up = [],
     low = [];
+  const sectionAt = new Map((opts.sections || v.sections || []).map((sec) => [sec.start, sec.label]));
   v.bars.forEach((raw, i) => {
     const bar = clampBar(raw);
     const sec = g[Math.floor(i / 4) % 4],
       pos = i % 4;
     const pu = pos === 3 ? sec.fill : pos === 1 ? sec.alt : sec.up;
-    const chordAt = (k) => bar[bar.length > 1 && k >= 4 ? 1 : 0];
+    const chordAt = (k) => bar[bar.length > 1 && k >= (bar[1].share === 0.25 ? 6 : 4) ? 1 : 0];
     const voiced = new Map(
       bar.map((c) => {
         const notes = voice(c, center, lage, prog);
@@ -238,7 +239,8 @@ export function toABC(v, opts = {}) {
       ls = {},
       tie = (one, lens) => lens.map((l) => one() + l).join('-');
     up.push(
-      (pos === 0 ? sec.dyn : '') +
+      (sectionAt.has(i) ? '"^' + sectionAt.get(i) + '"' : '') +
+        (pos === 0 ? sec.dyn : '') +
         line(pu, chordAt, (c, t, k, lens) => {
           const first = k === 0 || c !== chordAt(k - 1),
             notes = voiced.get(c),

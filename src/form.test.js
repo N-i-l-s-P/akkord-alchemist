@@ -15,10 +15,11 @@ describe('FORM_CATALOG', () => {
     expect(FORM_CATALOG.find((f) => f.id === 'rise').pattern).toEqual(['A', 'B', 'C', 'B']);
     expect(FORM_CATALOG.find((f) => f.id === 'sketch').pattern).toEqual([
       'Intro',
-      'Strophe',
-      'Refrain',
+      'Vers',
+      'Pre-Chorus',
+      'Chorus',
       'Bridge',
-      'Refrain',
+      'Chorus',
     ]);
   });
 });
@@ -47,11 +48,12 @@ describe('formSeedBars', () => {
     expect(next).toHaveLength(8);
     const sketch = assembleForm('sketch', {
       Intro: next,
-      Strophe: next,
-      Refrain: next,
+      Vers: next,
+      'Pre-Chorus': next,
+      Chorus: next,
       Bridge: next,
     });
-    expect(sketch.bars).toHaveLength(40);
+    expect(sketch.bars).toHaveLength(48);
     expect(formFits('sketch', next.length)).toBe(true);
   });
 
@@ -66,8 +68,9 @@ describe('sectionPlan', () => {
   it('maps sketch labels onto A/B/C material', () => {
     expect(sectionPlan('sketch')).toEqual({
       Intro: 'A',
-      Strophe: 'A',
-      Refrain: 'B',
+      Vers: 'A',
+      'Pre-Chorus': "A'",
+      Chorus: 'B',
       Bridge: 'C',
     });
   });
@@ -90,8 +93,9 @@ describe('assembleForm', () => {
     const lockedIntro = barsOf('Em, Am, F, C');
     const form = assembleForm('sketch', {
       Intro: lockedIntro,
-      Strophe: A,
-      Refrain: barsOf('F, G, C, C'),
+      Vers: A,
+      'Pre-Chorus': A,
+      Chorus: barsOf('F, G, C, C'),
       Bridge: barsOf('Dm, G, Am, E'),
     });
     expect(form.bars.slice(0, 4).map((bar) => bar.map(sym).join(' '))).toEqual(['Em', 'Am', 'F', 'C']);

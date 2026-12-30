@@ -73,13 +73,9 @@ export function useSpelling(text) {
   names = /[#♯]/.test(text) ? SHARP : FLAT;
 }
 
-export function parse(text) {
-  text = text.replace(/♭/g, 'b').replace(/♯/g, '#').trim();
-  const parts = (/[,|\n]/.test(text) ? text.split(/[,|\n]+/) : text.split(/\s+/))
-    .map((s) => s.replace(/\s+/g, ''))
-    .filter(Boolean);
-  if (!parts.length) throw Error('Gib mindestens einen Akkord ein.');
-  const chords = parts.map((p) => {
+function parseChordToken(raw) {
+    let share = null;
+    const p = raw.replace(/:(2|4)$/, (_, d) => { share = d === '4' ? 0.25 : 0.5; return ''; });
     const m = p.match(/^([A-Ga-g])([#b]?)(.*?)(?:\/([A-G][#b]?))?$/);
     if (!m) throw Error('Unbekannter Akkord: ' + p);
     const q = m[3]
@@ -89,10 +85,25 @@ export function parse(text) {
       .replace(/^(maj|dur|M)$/, '');
     if (!Q[q]) throw Error('Unbekannter Akkordtyp: ' + p);
     const n = m[1].toUpperCase() + m[2];
-    return chord(pcOf(n), q, m[4] ? pcOf(m[4]) : null, n);
-  });
+    const c = chord(pcOf(n), q, m[4] ? pcOf(m[4]) : null, n);
+    if (share) c.share = share;
+    return c;
+}
+
+/** Bars separated by comma/|/newline; '+' inside a bar splits it into half bars. */
+export function parseBars(text) {
+  text = text.replace(/♭/g, 'b').replace(/♯/g, '#').trim();
+  const barTexts = (/[,|\n]/.test(text) ? text.split(/[,|\n]+/) : text.split(/\s+/))
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!barTexts.length) throw Error('Gib mindestens einen Akkord ein.');
+  const bars = barTexts.map((bar) => bar.split('+').map((p) => parseChordToken(p.replace(/\s+/g, ''))));
   useSpelling(text);
-  return chords;
+  return bars;
+}
+
+export function parse(text) {
+  return parseBars(text).flat();
 }
 
 /** Keep at most max chords; report whether truncation happened. */

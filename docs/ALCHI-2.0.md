@@ -34,8 +34,11 @@ bleiben vorhörbar, das Öffnen einer Session bleibt stumm.
    überladene Kombinationen und ähnliche Wiederholungen reduzieren.
 3. Hörprobe: je Welt mehrfach starten. Sind sie ohne Blick auf den Namen
    unterscheidbar? Bleibt der Charakter trotz verschiedener Ideen erhalten?
-   Erst bei überzeugendem Ergebnis auf **Fernweh** (weit, schwebend),
-   **Herzschmerz** (intim, verletzlich) und **Kinomoment** (groß, dramatisch) erweitern.
+   Erst bei überzeugendem Ergebnis auf **Sommerlicht** (hell, offen),
+   **Caféhaus** (warm, jazzig) und **Kinomoment** (groß, dramatisch) erweitern.
+   Sechs Welten bleiben die ganze Oberfläche; Abwechslung entsteht dahinter
+   über eigene Signaturen (Tempo, Groove, Instrumente, Harmonik), acht
+   Phrasen je Welt und keine wiederholte Kombination bei „Noch eine Idee“.
 4. Abnahme: 20 aufeinanderfolgende Überraschungen ohne Vorauswahl hören,
    jeweils „weiterhören“ oder „überspringen“ und den Grund notieren. Ziel:
    mindestens **16 von 20** zum Weiterhören. Kein automatischer Score ersetzt das Urteil.

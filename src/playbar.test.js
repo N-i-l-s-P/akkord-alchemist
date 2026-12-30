@@ -22,26 +22,42 @@ describe('playbar restore actions', () => {
     expect(html).not.toContain('id="abcDetails"');
     expect(html).toContain('id="abc"');
     expect(html).toContain('id="briefs"');
-    expect(html).toMatch(/id="editSequence"[^>]*disabled|disabled[^>]*id="editSequence"/);
-    expect(html).toContain('Coming Soon');
+    expect(html).not.toContain('Coming Soon');
+    expect(html).toMatch(/id="editSequence" aria-controls="composer" aria-expanded="false">Eigene Akkordfolge/);
+    expect(html).toContain('id="ownSequence"');
+    const ui = readFileSync(new URL('./ui.js', import.meta.url), 'utf8');
+    expect(ui).toContain("$('editSequence').onclick = toggleComposer");
+    expect(ui).toContain("$('ownSequence').onclick = toggleComposer");
+    // Composer flow: field before dice parameters, main actions gated
+    // on content, generated drafts are heard immediately.
+    expect(html.indexOf('id="chords"')).toBeLessThan(html.indexOf('id="dice"'));
+    expect(html.indexOf('id="dice"')).toBeLessThan(html.indexOf('id="diceMore"'));
+    expect(html).toContain('Würfeln feiner');
+    expect(ui).toContain('function syncComposerActions()');
+    expect(ui).toContain('autoplay = false');
+    expect(ui).toMatch(/roll\.label[\s\S]*?, true\);/);
     expect(html).toContain('id="composer"');
     expect(html.indexOf('id="emotionPanel"')).toBeLessThan(html.indexOf('id="tiles"'));
     expect(html.indexOf('id="tiles"')).toBeLessThan(html.indexOf('id="scoreToggle"'));
     expect(html.indexOf('id="scoreToggle"')).toBeLessThan(html.indexOf('id="paper"'));
     expect(html.indexOf('id="paper"')).toBeLessThan(html.indexOf('id="fineTune"'));
-    expect(html).toMatch(/<details[^>]*id="scoreToggle"/);
-    expect(html).toContain('<summary>Score</summary>');
+    // Score and Expert pills sit side by side; Score opens a small
+    // preview that can be enlarged.
+    expect(html).toMatch(/class="score-expert-row"[^>]*>[\s\S]*id="scoreToggle"[\s\S]*id="expertToggle"/);
+    expect(html).toContain('id="scorePanel"');
+    expect(html).toContain('id="scoreZoom"');
+    expect(html).toContain('Vergrößern');
     expect(html).toContain('jedes Gefühl hat drei Stufen');
     expect(html).toContain('Geänderte Akkorde leuchten kurz im Grid');
     expect(html).toContain('Rückgängig-Pfeil bleibt');
-    expect(html).toContain('<strong>Score</strong>');
+    expect(html).toContain('<strong>♪ Noten? – Kann ich!</strong>');
     expect(html).toContain('Eine neue Form ersetzt die vorige');
-    expect(html.indexOf('<h1>Akkord-Alchemist</h1>')).toBeLessThan(html.indexOf('id="santa"'));
-    expect(html.indexOf('id="santa"')).toBeLessThan(html.indexOf('id="appMenu"'));
-    expect(html).toContain('id="snow"');
+    expect(html.indexOf('<h1>Akkord-Alchemist</h1>')).toBeLessThan(html.indexOf('id="appMenu"'));
+    expect(html).not.toContain('id="santa"');
+    expect(html).not.toContain('id="snow"');
     expect(html).not.toContain('Notenblatt anzeigen');
     expect(html).not.toContain('Notenblatt ausblenden');
-    expect(html).toContain('<summary>Expert</summary>');
+    expect(html).toMatch(/id="expertToggle"[^>]*>Ich bin Experte/);
     expect(html).toMatch(/id="variant"[^>]*hidden|hidden[^>]*id="variant"/);
     expect(html).toMatch(/id="tabHarmony"[^>]*hidden|hidden[^>]*id="tabHarmony"/);
     expect(html).toContain('id="tabSound"');
@@ -52,10 +68,20 @@ describe('playbar restore actions', () => {
     expect(html).not.toContain('id="regroove"');
     expect(html).toContain('id="midiIn"');
     const css = readFileSync(new URL('./style.css', import.meta.url), 'utf8');
-    expect(css).toMatch(/\.tools\{[^}]*gap:\s*18px/);
+    // Rounded cards and pills: segmented Expert tabs, pill summaries that
+    // invite opening, and bar cards filling in bar tempo via --fill.
+    expect(css).toMatch(/\.tools\{[^}]*border-radius:\s*999px/);
     expect(css).not.toMatch(/\.tools\{[^}]*justify-content:\s*space-between/);
     expect(css).not.toMatch(/#fineTune[^{]*\{[^}]*display:\s*none/);
-    expect(css).toMatch(/#scoreToggle>summary\{[^}]*color:\s*var\(--bronze\)/);
+    expect(css).toMatch(/summary\{[^}]*border-radius:\s*999px/);
+    expect(css).toMatch(/#tiles \.tile\{[^}]*border-radius:\s*16px/);
+    expect(css).toMatch(/#tiles \.tile::before\{[^}]*width:\s*var\(--fill,0%\)/);
+    expect(css).toMatch(/\.score-expert-row\{[^}]*display:\s*flex/);
+    expect(css).toMatch(/\.area-pill\{\s*flex:\s*0 0 128px;[^}]*height:\s*38px/);
+    expect(css).toMatch(/\.score-preview #paper\{[^}]*width:\s*min\(460px,88%\)/);
+    expect(css).toMatch(/\.score-preview\.is-large #paper\{width:\s*100%/);
+    expect(css).toMatch(/#scoreExpertPanels\.score-open\.expert-open:not\(\.score-large\)\{[^}]*grid-template-columns:/);
+    expect(css).toMatch(/\.score-large #fineTune\{order:\s*1\}/);
     expect(css).toMatch(/#keeperExtras\[hidden\][^{]*checkbox/);
     expect(css).not.toMatch(/keeper-fields>:not\(\.keeper-title\)/);
     expect(css).not.toMatch(/#keeperExtras\[hidden\][^{]*keeper-extra/);
@@ -274,19 +300,6 @@ describe('playbar restore actions', () => {
     expect(css).toMatch(/#tiles \.tile\.changed/);
   });
 
-  it('lets the santa beside the app name start a short snowfall', () => {
-    const ui = readFileSync(new URL('./ui.js', import.meta.url), 'utf8');
-    const css = readFileSync(new URL('./style.css', import.meta.url), 'utf8');
-    expect(html).toMatch(/id="santa"[^>]*aria-label="[^"]*Schnee/);
-    expect(ui).toMatch(/function startSnow\(/);
-    expect(ui).toMatch(/\$\('santa'\)/);
-    expect(ui).toMatch(/playJingle\(/);
-    expect(ui).toMatch(/,\s*5600\)/);
-    expect(css).toMatch(/animation:snowfall linear infinite/);
-    expect(css).toMatch(/body\.is-snowing #snow/);
-    expect(css).toMatch(/prefers-reduced-motion:\s*reduce[\s\S]*#snow/);
-  });
-
   it('labels groove holds as Figur and Bass with a lock icon', () => {
     const ui = readFileSync(new URL('./ui.js', import.meta.url), 'utf8');
     const locks = html.slice(html.indexOf('groove-locks'), html.indexOf('id="previewPaper"'));
@@ -298,5 +311,78 @@ describe('playbar restore actions', () => {
     expect(locks).not.toMatch(/>\s*Bass halten\s*</);
     expect(locks).toContain('<svg');
     expect(ui).toMatch(/function setGrooveLock\([\s\S]*svg/);
+  });
+
+  it('offers a tap palette before the text field', () => {
+    const composer = html.slice(html.indexOf('id="composer"'), html.indexOf('id="msg"'));
+    expect(composer.indexOf('id="tapPalette"')).toBeLessThan(composer.indexOf('id="chords"'));
+    expect(composer).toContain('Passt gut zusammen');
+    expect(composer).toContain('Akkorde als Text einfügen');
+    expect(composer).toContain('Folge verdoppeln');
+    const ui = readFileSync(new URL('./ui.js', import.meta.url), 'utf8');
+    expect(ui).toContain('setupTapComposer');
+    expect(ui).toContain('germanChordName');
+  });
+
+  it('lights the sounding chip during preview', () => {
+    const ui = readFileSync(new URL('./ui.js', import.meta.url), 'utf8');
+    expect(ui).toContain('paintTapChips');
+    expect(ui).toMatch(/audioTarget === 'previewDraft'\) \{\s+paintGridFill\(0\);\s+paintTapChips/);
+    expect(ui).toContain('clearTapChips');
+  });
+
+  it('keeps preview position when tapping and names adopted sequences', () => {
+    const ui = readFileSync(new URL('./ui.js', import.meta.url), 'utf8');
+    expect(ui).toContain("previewComposer(audioTarget === 'previewDraft' && playing)");
+    expect(ui).toContain("label: 'Eigene Folge'");
+    expect(ui).toContain('Übernommen als');
+  });
+
+  it('starts preview from a chip play button', () => {
+    const ui = readFileSync(new URL('./ui.js', import.meta.url), 'utf8');
+    expect(ui).toContain('tap-slot-play');
+    expect(ui).toContain('previewComposer(false, i)');
+    expect(ui).toContain('startBar * 240 / draftBpm');
+  });
+
+  it('keeps the preview button inside the chip window', () => {
+    const composer = html.slice(html.indexOf('id="composer"'), html.indexOf('id="msg"'));
+    expect(composer.indexOf('id="previewDraft"')).toBeLessThan(composer.indexOf('id="tapSlots"'));
+    expect(composer.indexOf('id="previewDraft"')).toBeLessThan(composer.indexOf('id="go"'));
+    expect(composer.match(/id="previewDraft"/g)).toHaveLength(1);
+  });
+
+  it('puts key and suggestion length in the chip window head', () => {
+    const composer = html.slice(html.indexOf('id="composer"'), html.indexOf('id="msg"'));
+    expect(composer.indexOf('id="tapKey"')).toBeLessThan(composer.indexOf('id="tapSlots"'));
+    expect(composer).toContain('id="tapLength"');
+    expect(composer).toContain('<option value="8" selected>8 Takte</option>');
+    const ui = readFileSync(new URL('./ui.js', import.meta.url), 'utf8');
+    expect(ui).toContain('applyTapSuggestion');
+    expect(ui).toContain('tapSuggestionFull.slice(0, len)');
+  });
+
+  it('starts empty and generates on demand', () => {
+    const composer = html.slice(html.indexOf('id="composer"'), html.indexOf('id="msg"'));
+    expect(composer).toContain('id="tapGenerate"');
+    expect(composer.indexOf('id="tapGenerate"')).toBeLessThan(composer.indexOf('id="tapSlots"'));
+    const ui = readFileSync(new URL('./ui.js', import.meta.url), 'utf8');
+    expect(ui).toContain('if (!composerTouched)');
+    expect(ui).toContain("poolId: key.scaleId === 'minor' ? 'ballade' : 'pop'");
+  });
+
+  it('keeps every input path on one visible draft', () => {
+    expect(html).toContain('id="paletteAppendToSequence"');
+    expect(html).toContain('Folge ersetzen');
+    const ui = readFileSync(new URL('./ui.js', import.meta.url), 'utf8');
+    expect(ui).toContain("draftPreview($('chords').value, draftBpm, new Map())");
+    expect(ui).toContain('rollDraft(new Map())');
+    expect(ui).toContain('Skalen-Entwurf an deine Folge angehängt');
+  });
+
+  it('only generates into an empty grid', () => {
+    const ui = readFileSync(new URL('./ui.js', import.meta.url), 'utf8');
+    expect(ui).toContain("$('tapGenerate').disabled = !empty");
+    expect(ui).toContain('Erst Leeren, dann neu erzeugen');
   });
 });

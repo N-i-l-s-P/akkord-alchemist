@@ -4,13 +4,14 @@ export const FORM_CATALOG = [
   { id: 'loop', label: 'Loop', pattern: ['A', 'A', 'A', 'A'] },
   { id: 'develop', label: 'Entwicklung', pattern: ['A', "A'", 'B', 'A'] },
   { id: 'rise', label: 'Steigerung', pattern: ['A', 'B', 'C', 'B'] },
-  { id: 'sketch', label: 'Songskizze', pattern: ['Intro', 'Strophe', 'Refrain', 'Bridge', 'Refrain'] },
+  { id: 'sketch', label: 'Songskizze', pattern: ['Intro', 'Vers', 'Pre-Chorus', 'Chorus', 'Bridge', 'Chorus'] },
 ];
 
 const SKETCH_PLAN = {
   Intro: 'A',
-  Strophe: 'A',
-  Refrain: 'B',
+  Vers: 'A',
+  'Pre-Chorus': "A'",
+  Chorus: 'B',
   Bridge: 'C',
 };
 

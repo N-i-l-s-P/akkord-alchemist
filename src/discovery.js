@@ -69,8 +69,8 @@ export function renderDiscovery(take, hasEdit) {
   $('workbench').hidden = !take && !hasEdit;
   if ($('emotionPanel')) $('emotionPanel').hidden = !take && !hasEdit;
   if ($('chordGrid')) $('chordGrid').hidden = !take && !hasEdit;
-  if ($('scoreToggle')) $('scoreToggle').hidden = !take && !hasEdit;
-  $('paper').hidden = (!take && !hasEdit) || !$('scoreToggle')?.open;
+  if ($('scoreExpertRow')) $('scoreExpertRow').hidden = !take && !hasEdit;
+  $('paper').hidden = (!take && !hasEdit) || !!$('scorePanel')?.hidden;
   $('backToEdit').hidden = true;
   $('changeWorld').hidden = !take && !hasEdit;
   $('changeWorld').setAttribute('aria-expanded', 'false');

@@ -59,6 +59,47 @@ describe('emotional editing', () => {
     expect(new Set(heard).size).toBe(3);
   });
 
+  it('colours the whole progression on the first click, not one bar at a time', () => {
+    for (const id of ['melancholischer', 'hoffnungsvoller', 'vertraeumter', 'dramatischer', 'intimer', 'epischer', 'ueberraschender']) {
+      const start = idea();
+      const next = applyEmotion(start, id);
+      expect(next.changed).toBe(true);
+      expect(changedBarIndexes(start.bars, next.take.bars).length)
+        .toBeGreaterThanOrEqual(Math.ceil(start.bars.length / 2));
+    }
+  });
+
+  it('keeps every feeling step audible across all three levels', () => {
+    for (const id of ['melancholischer', 'hoffnungsvoller', 'vertraeumter', 'dramatischer', 'intimer', 'epischer', 'ueberraschender']) {
+      let take = idea();
+      for (let step = 1; step <= 3; step++) {
+        const next = applyEmotion(take, id);
+        expect(next.changed).toBe(true);
+        expect(changedBarIndexes(take.bars, next.take.bars).length).toBeGreaterThan(0);
+        take = next.take;
+      }
+    }
+  });
+
+  it('makes grooviger syncopated and denser at every step', () => {
+    const hits = (take) => take.groove.reduce(
+      (sum, sec) => sum + [...sec.up + sec.bass].filter((ch) => 'x0123RFOA'.includes(ch)).length, 0);
+    let take = idea('mitternacht');
+    const counts = [];
+    for (let step = 1; step <= 3; step++) {
+      const next = applyEmotion(take, 'grooviger');
+      expect(next.changed).toBe(true);
+      // Syncopation: hits land on offbeats, bass anticipates the next bar.
+      expect(next.take.groove.some((sec) => sec.up[1] === 'x' || sec.up[3] === 'x')).toBe(true);
+      expect(next.take.groove.every((sec) => sec.bass.endsWith('A'))).toBe(true);
+      counts.push(hits(next.take));
+      take = next.take;
+    }
+    expect(counts[0]).toBeGreaterThan(24);
+    expect(counts[1]).toBeGreaterThan(counts[0]);
+    expect(counts[2]).toBeGreaterThan(counts[1]);
+  });
+
   it('makes grooviger denser without changing the tempo', () => {
     const start = idea('mitternacht');
     const next = applyEmotion(start, 'grooviger');

@@ -1,4 +1,4 @@
-import { clampChords, parse, withSpelling } from './theory.js';
+import { clampChords, parse, parseBars, withSpelling } from './theory.js';
 import { toABC } from './arrange.js';
 import { applyBarLocks } from './locks.js';
 
@@ -61,8 +61,9 @@ const piano = Array.from({ length: 4 }, () => ({
 
 export function draftPreview(text, bpm, locks = new Map()) {
   return withSpelling(text, () => {
-    const { chords, truncated } = clampChords(parse(text));
-    const [take] = applyBarLocks([{ name: 'Vorhören', bars: chords.map(c => [c]) }], locks);
+    const allBars = parseBars(text);
+    const { chords: bars, truncated } = clampChords(allBars);
+    const [take] = applyBarLocks([{ name: 'Vorhören', bars }], locks);
     return { abc: toABC(take, { groove: piano, bpm, program: '0' }), truncated };
   });
 }

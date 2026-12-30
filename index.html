@@ -12,40 +12,36 @@
 <header class="brand">
  <img class="brand-mark" src="/logo.svg" width="44" height="44" alt="">
  <h1>Akkord-Alchemist</h1>
- <button type="button" id="santa" aria-label="Kurz Schnee und Jingle Bells" title="Schneien lassen">
-  <svg viewBox="0 0 32 32" aria-hidden="true">
-   <circle cx="16" cy="18.5" r="8.2" fill="#f0d2b4"/>
-   <path d="M8.2 16.2c1.4-6.4 14.2-6.4 15.6 0 .2.8-.4 1.4-1.2 1.2-2.2-.6-11-.6-13.2 0-.8.2-1.4-.4-1.2-1.2z" fill="#b4332a"/>
-   <path d="M10.4 10.8c1.8-4.6 9.4-4.6 11.2 0" fill="#b4332a"/>
-   <circle cx="22.8" cy="8.2" r="2.1" fill="#f4efe8"/>
-   <path d="M9.6 20.6c1.8 5.2 11 5.2 12.8 0-2.2 1.5-10.6 1.5-12.8 0z" fill="#f4efe8"/>
-   <circle cx="13.2" cy="17.6" r=".9" fill="#2a1c14"/>
-   <circle cx="18.8" cy="17.6" r=".9" fill="#2a1c14"/>
-  </svg>
- </button>
+ <a class="free-tools" href="https://dein-song-beginnt-hier.netlify.app" target="_blank" rel="noopener noreferrer">Free Suno Tools</a>
  <details id="appMenu">
   <summary>Menü</summary>
   <div class="menu-panel">
    <strong id="sessionName">Neue Session</strong>
    <span id="backupHint" class="hint"></span>
    <button type="button" id="sessionOpen">Sessions &amp; Backups</button>
-   <button type="button" id="editSequence" aria-controls="composer" aria-expanded="false" disabled aria-disabled="true" title="Coming Soon"><span>Eigene Akkordfolge</span><span class="coming-soon">Coming Soon</span></button>
-   <button type="button" id="introOpen">Einführung</button>
+   <button type="button" id="editSequence" aria-controls="composer" aria-expanded="false">Eigene Akkordfolge</button>
+   <button type="button" id="introOpen">Tutorial</button>
   </div>
  </details>
 </header>
 
 <dialog id="introModal" class="modal" aria-labelledby="introTitle">
  <div class="modal-card">
-  <h2 id="introTitle">Kurze Einführung</h2>
+  <h2 id="introTitle">Tutorial</h2>
+  <p class="hint" id="tutorialProgress"></p>
+  <div class="tutorial-bar"><span id="tutorialBarFill"></span></div>
+  <div id="tutorialLessons" class="tutorial-lessons"></div>
+  <details id="tutorialOverview">
+   <summary>Alle Funktionen im Überblick</summary>
   <ol class="intro-list">
    <li><strong>Entdecken</strong> — wähle eine Klangwelt oder „Überrasch mich“. „Noch eine Idee“ bleibt in dieser Klangwelt. „Vorige Idee“ holt einen früheren Vorschlag zurück.</li>
    <li><strong>Herz</strong> — speichere die angezeigte Idee, zum Beispiel „Mitternacht 01“. Die Musik läuft weiter und du kannst weitere Ideen sammeln.</li>
    <li><strong>Meine Ideen</strong> — höre deine gespeicherten Ideen an und verschmelze zwei davon zufällig. Unter „Export“ wählst du Ideen für den Export aus.</li>
    <li><strong>Gefühle</strong> — jedes Gefühl hat drei Stufen. Der Loop läuft weiter, der Wechsel kommt beim nächsten Akkord. Geänderte Akkorde leuchten kurz im Grid. Der Rückgängig-Pfeil bleibt, bis das Gefühl wieder unverändert ist. Danach kannst du Original und die geänderte Fassung vergleichen.</li>
    <li><strong>Grid</strong> — die Akkorde stehen unter den Gefühlen. Doppelklick ändert einen Takt, das Schloss hält ihn.</li>
-   <li><strong>Score</strong> — klappt unter dem Grid auf. Der Playhead folgt der sichtbaren Partitur.</li>
-   <li><strong>Expert</strong> — Klang, Groove und Songform ändern sich sofort, der Loop läuft weiter. Eine neue Form ersetzt die vorige. Das Tempo bleibt in der Playbar.</li>
+   <li><strong>♪ Noten? – Kann ich!</strong> — klappt unter dem Grid als kleine Vorschau auf und lässt sich vergrößern. Der Playhead folgt der sichtbaren Partitur.</li>
+   <li><strong>Eigene Akkordfolge</strong> — würfle eine Folge, tippe Akkorde ein, wähle aus einer Skala oder lade eine MIDI-Datei. Vorhören spielt Piano, „Folge übernehmen“ macht daraus deine Idee.</li>
+   <li><strong>Ich bin Experte</strong> — Klang, Groove und Songform ändern sich sofort, der Loop läuft weiter. Eine neue Form ersetzt die vorige. Das Tempo bleibt in der Playbar.</li>
    <li><strong>Original</strong> — das Herz speichert genau die Fassung, die gerade spielt.</li>
    <li><strong>Session</strong> — jede Session enthält eigene Ideen und eine Bearbeitung. „Neue Session“ speichert die aktuelle und startet leer.</li>
    <li><strong>Sicherung</strong> — der Browser speichert automatisch. Zusätzlich kannst du eine Session als Datei sichern oder wieder einspielen.</li>
@@ -57,8 +53,9 @@
    <li><strong>Songidee + Mastermind</strong> — Songidee kopieren &amp; Mastermind öffnen. Der Text ist die musikalische Ausgangslage (Genre, Tempo, Energie, Harmonie, Instrumente) zum Weiterbauen — ohne WAV.</li>
   </ul>
   <p class="hint">Copy-Buttons öffnen die Zielseiten in einem neuen Tab.</p>
+  </details>
   <div class="row modal-actions">
-   <button type="button" class="main" id="introClose">Verstanden</button>
+   <button type="button" class="main" id="introClose">Schließen</button>
   </div>
  </div>
 </dialog>
@@ -74,6 +71,7 @@
  <div class="row row-actions">
   <button type="button" id="changeWorld" hidden aria-controls="worlds" aria-expanded="false">Klangwelt wechseln</button>
   <button type="button" id="openKeepers" aria-controls="keeperDialog" aria-haspopup="dialog">Meine Ideen (0)</button>
+   <button type="button" id="ownSequence" aria-controls="composer" aria-expanded="false">Eigene Akkordfolge</button>
  </div>
  <div id="discovery" hidden>
   <h2 id="discoveryName" aria-live="polite"></h2>
@@ -100,49 +98,19 @@
   <p class="hint grid-help">Schloss sperrt den Takt · Klick zum Hören · Doppelklick zum Ändern</p>
   <p id="tileMsg" role="status"></p>
  </section>
- <details id="scoreToggle" hidden>
-  <summary>Score</summary>
-  <div id="paper" hidden></div>
- </details>
- <div id="composer" hidden>
- <div class="section-head">
-  <h2>Eigene Akkordfolge</h2>
-  <button type="button" id="closeComposer">Schließen</button>
+ <div class="score-expert-row" id="scoreExpertRow" hidden>
+  <button type="button" class="area-pill" id="scoreToggle" aria-expanded="false" aria-controls="scorePanel">♪ Noten? – Kann ich! <span class="area-chevron" aria-hidden="true">⌄</span></button>
+  <button type="button" class="area-pill" id="expertToggle" aria-expanded="false" aria-controls="fineTune">Ich bin Experte <span class="area-chevron" aria-hidden="true">⌄</span></button>
  </div>
- <p class="hint" id="composerHint"></p>
- <div class="row">
-  <label>Familie<select id="pool" aria-label="Familie"></select></label>
-  <label>Länge<select id="len" aria-label="Länge beim Würfeln"><option value="4">4 Takte</option><option value="8" selected>8 Takte</option><option value="16">16 Takte</option><option value="32">32 Takte</option></select></label>
-  <label>Tonart<select id="rollRoot" aria-label="Tonart beim Würfeln"></select></label>
-  <label><span class="lab">Eher so <span class="chip-hint">(optional)</span></span><select id="bias" aria-label="Eher so"><option value="">—</option></select></label>
+ <div id="scoreExpertPanels">
+ <div id="scorePanel" hidden>
+  <div class="score-preview" id="scorePreview">
+   <div id="paper" hidden></div>
+   <button type="button" id="scoreZoom" aria-expanded="false" aria-controls="paper" aria-label="Score vergrößern" title="Vergrößern">⤢</button>
+  </div>
  </div>
- <div class="row row-actions">
-  <button type="button" id="dice">
-   <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="3" fill="none" stroke="currentColor" stroke-width="1.75"/><circle cx="8.2" cy="8.2" r="1.35"/><circle cx="15.8" cy="8.2" r="1.35"/><circle cx="12" cy="12" r="1.35"/><circle cx="8.2" cy="15.8" r="1.35"/><circle cx="15.8" cy="15.8" r="1.35"/></svg>
-   Folge würfeln
-  </button>
-  <button type="button" id="paletteOpen">Aus Skala…</button>
-  <button type="button" id="midiIn">MIDI laden</button>
-  <button type="button" id="undoDraft" hidden>Vorige Folge</button>
-  <input type="file" id="midiFile" accept=".mid,.midi,audio/midi,audio/x-midi" hidden aria-hidden="true">
- </div>
- <div class="row row-chords">
-  <input id="chords" class="field" aria-label="Akkordfolge" value="" placeholder="z. B. Am, F, C, G" spellcheck="false">
-  <button type="button" id="holdBpm" aria-pressed="false">Tempo halten</button>
- </div>
- <div class="row row-actions">
-  <button type="button" id="previewDraft" aria-pressed="false">▶ Vorhören</button>
-  <button type="button" class="main" id="go">Folge übernehmen</button>
- </div>
- <div id="draftMsg" role="status"></div>
- </div>
- <div id="msg" role="status"></div>
- <div id="storageMsg" role="status"></div>
-</section>
-<div id="hear" role="status"></div>
 <div id="workbench" hidden>
- <details id="fineTune">
-  <summary>Expert</summary>
+ <div id="fineTune" hidden>
  <div class="row row-actions take" hidden>
   <label>Variante<select id="variant" aria-label="Variante" disabled hidden><option value="">—</option></select></label>
   <span id="info" hidden></span>
@@ -229,8 +197,89 @@
   </div>
  </details>
 </section>
- </details>
+ </div>
 </div>
+ </div>
+ <div id="composer" hidden>
+ <div class="section-head">
+  <h2>Eigene Akkordfolge</h2>
+  <button type="button" id="closeComposer">Schließen</button>
+ </div>
+ <p class="hint" id="composerHint"></p>
+ <div class="tap-window">
+  <div class="tap-window-head">
+   <label>Tonart<select id="tapKey" aria-label="Tonart der Palette"></select></label>
+   <label>Vorschlag<select id="tapLength" aria-label="Länge des Vorschlags in Takten">
+    <option value="4">4 Takte</option>
+    <option value="8" selected>8 Takte</option>
+    <option value="16">16 Takte</option>
+    <option value="32">32 Takte</option>
+   </select></label>
+   <button type="button" id="tapGenerate" class="main">Erzeugen</button>
+   <button type="button" id="previewDraft" aria-pressed="false">▶ Vorhören</button>
+  </div>
+  <div id="tapSlots" class="tap-slots" aria-label="Deine Folge"></div>
+  <div id="tapSlotBar" class="tap-slot-bar" hidden>
+   <span id="tapSlotBarLabel"></span>
+   <button type="button" id="tapBarHalf">½ Überleitung</button>
+   <button type="button" id="tapBarQuarter">¼ Überleitung</button>
+   <button type="button" id="tapBarWhole">Ganz</button>
+   <button type="button" id="tapBarPlay">▶ Ab hier</button>
+   <button type="button" id="tapBarDelete">Löschen</button>
+  </div>
+ </div>
+ <div class="row tap-slot-actions">
+  <button type="button" id="tapDouble">Folge verdoppeln</button>
+  <button type="button" id="tapUndo">Letzten weg</button>
+  <button type="button" id="tapClear">Leeren</button>
+ </div>
+ <p class="hint tap-palette-label">Passt gut zusammen · antippen hängt an und spielt</p>
+ <div id="tapPalette" class="tap-palette" aria-label="Akkord-Palette"></div>
+ <div id="tapSuggest" hidden>
+  <p class="hint tap-palette-label">Oder so weiter?</p>
+  <div id="tapSuggestRow" class="tap-suggest-row"></div>
+ </div>
+ <details id="textMore">
+  <summary>Akkorde als Text einfügen</summary>
+ <div class="row row-chords">
+  <input id="chords" class="field" aria-label="Akkordfolge" value="" placeholder="z. B. Am, F, C, G" spellcheck="false">
+  <button type="button" id="holdBpm" aria-pressed="false">Tempo halten</button>
+ </div>
+ </details>
+ <div class="row row-actions">
+  <button type="button" class="main" id="go">Folge übernehmen</button>
+ </div>
+ <div id="draftMsg" role="status"></div>
+ <p class="hint composer-or">Oder erzeugen lassen:</p>
+ <div class="row row-actions">
+  <button type="button" id="dice">
+   <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="3" fill="none" stroke="currentColor" stroke-width="1.75"/><circle cx="8.2" cy="8.2" r="1.35" fill="currentColor"/><circle cx="15.8" cy="8.2" r="1.35" fill="currentColor"/><circle cx="12" cy="12" r="1.35" fill="currentColor"/><circle cx="8.2" cy="15.8" r="1.35" fill="currentColor"/><circle cx="15.8" cy="15.8" r="1.35" fill="currentColor"/></svg>
+   Folge würfeln
+  </button>
+  <button type="button" id="paletteOpen">Aus Skala…</button>
+  <button type="button" id="midiIn">MIDI laden</button>
+  <button type="button" id="presetToggle" aria-expanded="false">Presets bekannter Stücke</button>
+  <button type="button" id="undoDraft" hidden>Vorige Folge</button>
+  <input type="file" id="midiFile" accept=".mid,.midi,audio/midi,audio/x-midi" hidden aria-hidden="true">
+ </div>
+ <div id="presetPanel" hidden>
+  <p class="hint">Antippen ersetzt deine Folge und spielt sie vor. Vereinfacht, ein Akkord pro Takt.</p>
+  <div id="presetGrid" class="preset-grid"></div>
+ </div>
+ <details id="diceMore">
+  <summary>Würfeln feiner</summary>
+ <div class="row">
+  <label>Familie<select id="pool" aria-label="Familie"></select></label>
+  <label>Länge<select id="len" aria-label="Länge beim Würfeln"><option value="4">4 Takte</option><option value="8" selected>8 Takte</option><option value="16">16 Takte</option><option value="32">32 Takte</option></select></label>
+  <label>Tonart<select id="rollRoot" aria-label="Tonart beim Würfeln"></select></label>
+  <label><span class="lab">Eher so <span class="chip-hint">(optional)</span></span><select id="bias" aria-label="Eher so"><option value="">—</option></select></label>
+ </div>
+ </details>
+ </div>
+ <div id="msg" role="status"></div>
+ <div id="storageMsg" role="status"></div>
+</section>
+<div id="hear" role="status"></div>
 <div id="previewPaper" hidden aria-hidden="true"></div>
 <div id="keeperPreview" hidden aria-hidden="true"></div>
 <div id="keeperPaper" hidden aria-hidden="true"></div>
@@ -349,7 +398,6 @@
 </div>
 
 <footer class="site-footer">
- <button type="button" class="suite-chip" id="appsOpen" title="Andere NilsP-Apps">Apps</button>
  <button type="button" id="legalOpenImpressum">Impressum</button>
  <button type="button" id="legalOpenDatenschutz">Datenschutz</button>
  <a class="suite-chip" id="donateLink" href="#" rel="noopener noreferrer" target="_blank" title="Freiwillig per PayPal unterstützen">Spende</a>
@@ -361,7 +409,7 @@
    <h2 id="paletteDialogTitle">Skalen-Palette</h2>
    <button type="button" class="legal-dialog-close" id="paletteDialogClose" aria-label="Schließen">×</button>
   </div>
-  <p class="hint palette-hint">Klick = vorhören · Anhängen = in die Entwurfszeile · Ins Feld = gültige Folge übernehmen</p>
+  <p class="hint palette-hint">Klick = vorhören · Zum Entwurf sammelt Akkorde · dann an deine Folge anhängen oder sie ersetzen</p>
   <div class="row palette-controls">
    <label>Basiston<select id="paletteRoot" aria-label="Basiston"></select></label>
    <label>Skala<select id="paletteScale" aria-label="Skala"></select></label>
@@ -378,9 +426,10 @@
    </label>
   </div>
   <div class="row modal-actions palette-actions">
-   <button type="button" id="paletteAppend" disabled>Anhängen</button>
+   <button type="button" id="paletteAppend" disabled>Zum Entwurf</button>
    <button type="button" id="paletteDraftClear" disabled>Entwurf leeren</button>
-   <button type="button" class="main" id="paletteToField" disabled>Ins Feld</button>
+   <button type="button" id="paletteAppendToSequence" disabled>An Folge anhängen</button>
+   <button type="button" class="main" id="paletteToField" disabled>Folge ersetzen</button>
   </div>
   <p id="paletteMsg" class="hint" role="status"></p>
   <div id="palettePreviewPaper" class="palette-preview" hidden aria-hidden="true"></div>
@@ -438,7 +487,6 @@
  </div>
 </dialog>
 
-<div id="snow" hidden aria-hidden="true"></div>
 <script type="module" src="/src/main.js"></script>
 </body>
 </html>

@@ -178,3 +178,60 @@ export function suggestNext({ prev, rootId = 'C', scaleId = 'major' } = {}) {
     return { ...row, symbol };
   });
 }
+
+/** Friendly keys for the tap palette: no theory question before the first sound. */
+export const TAP_KEYS = [
+  { id: 'a-moll', label: 'A-Moll', rootId: 'A', scaleId: 'minor' },
+  { id: 'c-dur', label: 'C-Dur', rootId: 'C', scaleId: 'major' },
+  { id: 'd-moll', label: 'D-Moll', rootId: 'D', scaleId: 'minor' },
+  { id: 'g-dur', label: 'G-Dur', rootId: 'G', scaleId: 'major' },
+  { id: 'e-moll', label: 'E-Moll', rootId: 'E', scaleId: 'minor' },
+  { id: 'f-dur', label: 'F-Dur', rootId: 'F', scaleId: 'major' },
+  { id: 'h-moll', label: 'H-Moll', rootId: 'B', scaleId: 'minor' },
+  { id: 'd-dur', label: 'D-Dur', rootId: 'D', scaleId: 'major' },
+];
+
+const GERMAN_ROOT = {
+  C: 'C', 'C#': 'Cis', Db: 'Des', D: 'D', 'D#': 'Dis', Eb: 'Es', E: 'E',
+  F: 'F', 'F#': 'Fis', Gb: 'Ges', G: 'G', 'G#': 'Gis', Ab: 'As', A: 'A',
+  'A#': 'Ais', Bb: 'B', B: 'H',
+};
+
+/** German display name for a chord symbol's root + quality, e.g. Am -> A-Moll, B -> H-Dur. */
+export function germanChordName(symbol) {
+  const m = String(symbol || '').match(/^([A-G][#b]?)(.*)$/);
+  if (!m) return String(symbol || '');
+  const root = GERMAN_ROOT[m[1]] || m[1];
+  const q = m[2];
+  if (q === '') return root + '-Dur';
+  if (q === 'm') return root + '-Moll';
+  if (q === '7') return root + ' mit Spannung';
+  if (q === 'maj7') return root + '-Dur, weich';
+  if (q === 'm7') return root + '-Moll, weich';
+  if (q === 'sus4' || q === 'sus2') return root + ', offen';
+  if (q === 'dim' || q === 'm7b5') return root + ', schräg';
+  return root + q;
+}
+
+/** Six tap cards that fit together in the chosen key (the diminished degree stays out). */
+export function tapPalette(keyId = 'a-moll') {
+  const key = TAP_KEYS.find((k) => k.id === keyId) || TAP_KEYS[0];
+  return buildPalette({ rootId: key.rootId, scaleId: key.scaleId, quality: 'triad' })
+    .filter((cell) => cell.chord.q !== 'dim')
+    .map((cell) => ({ ...cell, label: germanChordName(cell.symbol) }));
+}
+
+/** Transition chord leading into the next bar: its dominant, or its ii if already there. */
+export function transitionChord(currentSymbol, nextSymbol) {
+  const rootOf = (symbol) => {
+    const m = String(symbol).split('+')[0].match(/^([A-G][#b]?)/);
+    return m ? pcOf(m[1]) : 0;
+  };
+  const nextRoot = rootOf(nextSymbol);
+  const currentRoot = rootOf(currentSymbol);
+  const flat = /b/.test(String(nextSymbol));
+  const names = flat ? FLAT : SHARP;
+  const dominant = mod(nextRoot + 7);
+  if (currentRoot !== dominant) return names[dominant] + '7';
+  return names[mod(nextRoot + 2)] + 'm7';
+}

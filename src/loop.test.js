@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { advanceHighlightAge, highlightLoopDone, loopRestartAt, musicalLoopSeconds, wrapHeardSeconds } from './loop.js';
+import { advanceHighlightAge, gridFill, highlightLoopDone, loopRestartAt, musicalLoopSeconds, wrapHeardSeconds } from './loop.js';
 
 describe('seamless loop timing', () => {
   it('restarts at the score length instead of the synth fade tail', () => {
@@ -18,6 +18,16 @@ describe('seamless loop timing', () => {
     expect(wrapHeardSeconds(4.8, 4.8, true)).toBe(0);
     expect(wrapHeardSeconds(4.95, 4.8, true)).toBeCloseTo(0.15);
     expect(wrapHeardSeconds(4.95, 4.8, false)).toBe(4.95);
+  });
+
+  it('fills the grid left to right in bar tempo', () => {
+    expect(gridFill(0, 0)).toBe(0);
+    expect(gridFill(2.25, 0)).toBe(1);
+    expect(gridFill(2.25, 1)).toBe(1);
+    expect(gridFill(2.25, 2)).toBe(0.25);
+    expect(gridFill(2.25, 3)).toBe(0);
+    expect(gridFill(8, 7)).toBe(1);
+    expect(gridFill(Number.NaN, 0)).toBe(0);
   });
 
   it('ends a change highlight after one full musical loop, even across the wrap', () => {
