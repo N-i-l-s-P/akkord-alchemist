@@ -1897,7 +1897,15 @@ function generate(mode) {
       ownName = currentSession
         ? nextIdeaName(currentSession, { id: 'eigene', label: 'Eigene Folge' }, keepers)
         : 'Eigene Folge';
-      built[0] = { ...built[0], name: ownName, text: 'Deine eigene Folge' };
+      built[0] = { ...built[0], name: ownName, text: 'Deine eigene Folge', bars: keptBars.map((bar) => bar.map((c) => ({ ...c }))) };
+      editEmotions = {};
+      editEmotionSkip = {};
+      editEmotionTrail = [];
+      if (discovery) {
+        discovery.emotions = {};
+        discovery.emotionSkip = {};
+        discovery.emotionTrail = [];
+      }
       delete built[0].worldId;
     }
     if (remix && variants[0]?.worldId) {
@@ -1920,10 +1928,25 @@ function generate(mode) {
     fillVariantSelect();
     show(remix ? current || 1 : 0);
     if (!remix) {
+      const take = captureWorkbench(ownName);
+      if (take) {
+        delete take.formSeed;
+        take.formMaterial = null;
+        take.formId = '';
+        discovery = rememberStart(take);
+        throws = pushThrow(throws, discovery);
+        discovery = throws[0];
+        discoveryView = ABCJS.renderAbc('previewPaper', discovery.abc, { responsive: 'resize', add_classes: true })[0];
+        renderDiscovery(discovery, true);
+        renderEmotions();
+        if (playing) hearNow(discovery);
+      }
+    }
+    if (!remix) {
       points.begin(captureWorkbench(), outgoing);
       enterWorkbench();
     }
-    rememberThrow();
+    if (remix) rememberThrow();
     if (!remix && $('discoveryName')) $('discoveryName').textContent = ownName;
     return truncated
       ? `Auf ${MAX_BARS} Takte gekürzt (${dropped} verworfen).`
